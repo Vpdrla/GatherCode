@@ -12,7 +12,7 @@ import { isRepo, isRepoWithCommits } from './workspace/git.js';
 import { findSkills, skillCounts } from './skills.js';
 import { personalSummary, normalizePersonal } from './personal.js';
 import { runTurn } from './runner.js';
-import { detectLimit } from './limits.js';
+import { detectTurnLimit } from './limits.js';
 import { clip } from './tools/common.js';
 import { sandboxChecks } from './sandbox.js';
 import { trustState } from './trust.js';
@@ -58,7 +58,7 @@ async function liveCheck(acct, { toolCfgs, caps, env, timeoutMs }) {
       timeoutMs,
     });
     if (r.ok) return { level: 'ok', label, detail: `replied in ${((Date.now() - started) / 1000).toFixed(1)}s` };
-    const lim = detectLimit(r);
+    const lim = detectTurnLimit(r);
     if (lim.limited) return { level: 'warn', label, detail: `out of usage${lim.resetAt ? ` (resets ${hhmm(lim.resetAt)})` : ''}`, fix: 'GatherCode switches to another account automatically; nothing to do unless every account is out.' };
     const error = clip(r.error || 'failed', 200);
     return {

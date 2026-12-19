@@ -50,3 +50,14 @@ export function detectLimit({ text = '', errors = [], stderr = '' } = {}, now = 
   }
   return { limited: false, resetAt: null, reason: '' };
 }
+
+// A failed turn → out of usage? Reads why the turn failed (the CLI's error result, its error events and
+// stderr), never the text the member wrote while working: a member building a rate limiter writes "429"
+// and "quota" too. A turn that timed out, was stopped or never started is never out of usage.
+export function detectTurnLimit(r = {}, now = Date.now()) {
+  const none = { limited: false, resetAt: null, reason: '' };
+  if (!r || r.ok) return none;
+  const error = String(r.error ?? '');
+  if (error === 'timeout' || error.startsWith('stopped (') || error.startsWith('failed to start ') || error.startsWith('command not found: ')) return none;
+  return detectLimit({ text: error, errors: r.errors ?? [], stderr: r.stderr ?? '' }, now);
+}

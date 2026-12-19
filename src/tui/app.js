@@ -68,11 +68,12 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
       return;
     }
     if (key.ctrl && ch === 'c') return actions.quit?.();
+    // the team starts only once the notice is accepted (Enter); Esc quits without accepting it
     if (st.overlays.terms) {
-      if (key.return || key.escape) {
+      if (key.return) {
         store.dispatch({ type: 'ui/closeOverlay', which: 'terms' });
         actions.acceptTerms?.();
-      }
+      } else if (key.escape) actions.quit?.();
       return;
     }
     if (st.overlays.info && (key.return || key.escape)) return store.dispatch({ type: 'ui/closeOverlay', which: 'info' });

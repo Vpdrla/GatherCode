@@ -151,3 +151,18 @@ test('two members share one claude account at the same time', async () => {
   assert.equal(b.ok, true, b.error);
   assert.deepEqual(accounts.holders(accounts.get('claude', 'work')).sort(), ['m1', 'm2']);
 });
+
+test('a turn that times out is not taken for an account out of usage, whatever the member wrote', async () => {
+  const { member, accounts, hub } = setup('claude', ['work', 'backup']);
+  member.timeoutMin = 0.01;
+  const r = await member.turn('[[GC:PHASE=followup]] [[GC:MEMBER=m1]] add rate limiting', {
+    label: 'a',
+    env: { FAKE_HANG: 'm1:followup', FAKE_HANG_TEXT: 'Adding a rate limit: over quota the API answers 429 Too Many Requests.' },
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'timeout');
+  assert.notEqual(r.limited, true);
+  assert.equal(member.account.name, 'work');
+  assert.equal(accounts.get('claude', 'work').limitedUntil, null);
+  assert.equal(hub.of('account_limited', 'm1').length, 0);
+});

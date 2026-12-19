@@ -267,7 +267,7 @@ export class TeamEngine {
     const warned = new Set();
     const personal = this.personalSetup ? { home: this.userHome ?? undefined, share: this.personalSetup, warn: (w) => warned.has(w) || (warned.add(w), this.#warn(w)) } : null;
     const inside = this.team.sandbox ? { node: 'node', url: bridgeUrlInSandbox(this.server.url, hostName) } : null;
-    const prepare = makePrepareTurn({ ws: this.ws, sessionDir: this.sessionDir, server: this.server, rules: this.rules, mcpServers: this.mcpServers, skills: this.skills, personal, inside });
+    const prepare = makePrepareTurn({ ws: this.ws, sessionDir: this.sessionDir, server: this.server, rules: this.rules, mcpServers: this.mcpServers, skills: this.skills, personal, inside, userHome: this.userHome ?? undefined });
     const prepareTurn = (m, acct) => ((this.injectorsDirty = true), prepare(m, acct));
 
     this.gates.set('global', new Semaphore(this.team.maxParallel));

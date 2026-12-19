@@ -6,6 +6,7 @@
 //      FAKE_LIMIT_PHASE = phase (default: any) · FAKE_OBJECT = "member,..." (object in plan review round 1)
 //      FAKE_PROPOSE = "member,..." · FAKE_CHATTY = "member,..." · FAKE_VOTE = "voter=candidate,*=candidate"
 //      FAKE_LIMIT_TEXT = limit message · FAKE_LIMIT_ONCE = 1 (each account hits the limit only once)
+//      FAKE_HANG_TEXT = what a hanging member says before it hangs
 //      FAKE_BLOCK = "member,..." (marks its work tasks blocked instead of done)
 //      FAKE_LS_SKILLS = 1 (first says which skills it finds in its tool's skill folder)
 //      FAKE_GATE_FIX = 1 (when its work prompt carries the gate's output "missing gate-ok.txt", writes gate-ok.txt)
@@ -238,7 +239,7 @@ async function main() {
     return;
   }
   if (list('FAKE_HANG').includes(`${me}:${phase}`)) {
-    await E.text('Thinking…');
+    await E.text(process.env.FAKE_HANG_TEXT || 'Thinking…');
     setInterval(() => {}, 1000);
     return;
   }

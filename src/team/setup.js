@@ -64,7 +64,8 @@ export function bridgeSpec(server, member, inside = null) {
 
 // Called by Member before each CLI run on `acct`: writes MCP/rules/agent files and returns argOpts.
 // personal: { home?, env?, warn? } shares your setup with isolated accounts (null: off).
-export function makePrepareTurn({ ws, sessionDir, server, rules, mcpServers = {}, skills = [], personal = null, inside = null }) {
+// userHome / userEnv: where your own tool settings are (default: this user's).
+export function makePrepareTurn({ ws, sessionDir, server, rules, mcpServers = {}, skills = [], personal = null, inside = null, userHome = undefined, userEnv = undefined }) {
   return async (member, acct) => {
     let extraSettings = {};
     let personalMcp = {};
@@ -82,6 +83,10 @@ export function makePrepareTurn({ ws, sessionDir, server, rules, mcpServers = {}
           personal.warn?.(`Could not share your ${member.tool.label} setup with ${acct.name}: ${e.message}`);
         }
       }
+    } else if (member.untrusted && member.tool.id === 'claude') {
+      // your own login on a project you have not trusted: --strict-mcp-config keeps the project's servers out,
+      // and would keep your user-level ones out too, so they are passed in (only the mcpServers key)
+      personalMcp = personalMcpServers(member.tool, { home: userHome ?? personal?.home, env: userEnv ?? personal?.env, share: { mcpServers: true } });
     }
     const argOpts = await member.tool.prepare({
       member: member.name,

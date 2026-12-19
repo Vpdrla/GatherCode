@@ -260,10 +260,11 @@ session, or `n` to deny.
 
 ## Running out of usage
 
-- If a turn fails and the output mentions something like "hit your session limit", "weekly limit", "usage limit",
+- If a turn fails and the CLI's error says something like "hit your session limit", "weekly limit", "usage limit",
   "rate limit", "quota", "RESOURCE_EXHAUSTED", "too many requests" or "429", the account is marked as out of usage.
   If the message says when the limit resets ("resets 3pm", "try again in 2 hours"), the account rests until then.
-  Otherwise it rests for `cooldownMin` minutes.
+  Otherwise it rests for `cooldownMin` minutes. Only the error itself counts, not what the member wrote during the
+  turn, and a turn that timed out or that you stopped never marks an account as out of usage.
 - The member then moves to the next account in its `accounts` list that isn't resting and still has room (see
   `share` below), and the interrupted turn runs again.
   - Claude Code: the transcript is copied into the new account's folder, so the conversation carries on.
@@ -472,15 +473,16 @@ Trust this project and let members run them? [y/N]
 Until you say yes, members run without them:
 
 - Claude Code gets only GatherCode's MCP servers and your own settings (`--strict-mcp-config`,
-  `--setting-sources user`). Because of `--strict-mcp-config`, this also leaves out the user-level MCP servers in
-  your `~/.claude.json`, unless they are shared with a separate account through `personalSetup.mcpServers`.
+  `--setting-sources user`). Members on your own login (`--system`) still get the user-level MCP servers from your
+  `~/.claude.json`, which GatherCode passes in itself. Members on a separate account get yours only if you share
+  them with `personalSetup.mcpServers`.
 - Antigravity and OpenCode get GatherCode's servers instead of the project's. Antigravity also runs without the
   project's hooks, and OpenCode without its plugins (`--pure`).
 - Codex isn't told to trust the folder.
 
 Antigravity has no way to switch off a project's own plugins (`.agents/plugins/`). They're listed so you know about
-them, but GatherCode can't stop agy from loading them. Apart from the Claude Code MCP servers mentioned above, your
-own setup isn't affected. Projects that contain none of these are never asked about.
+them, but GatherCode can't stop agy from loading them. Your own setup isn't affected. Projects that contain none of
+these are never asked about.
 
 ```bash
 gathercode trust          # what this project would run; trust it (or not)
@@ -496,7 +498,7 @@ changes, you're asked again. `gathercode doctor` shows whether the project is tr
 GatherCode only runs each tool's official CLI with your own accounts. Even so, rotating between several
 subscription accounts to get around usage limits may break the terms of service of Anthropic, Google, OpenAI or
 other providers. Only use accounts that belong to you, and stay within what their terms allow. GatherCode shows
-this notice the first time you run it.
+this notice the first time you run it, and the team only starts once you accept it (Esc quits instead).
 
 ## Troubleshooting
 

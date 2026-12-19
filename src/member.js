@@ -2,7 +2,7 @@
 // account's isolated home; when that account runs out of usage it is benched until its reset time
 // and the turn is retried on the next account, carrying the conversation over when possible.
 import { startTurn } from './runner.js';
-import { detectLimit } from './limits.js';
+import { detectTurnLimit } from './limits.js';
 import { clip } from './tools/common.js';
 import { envFor } from './tools/index.js';
 
@@ -144,7 +144,7 @@ export class Member {
       }
       if (this.stopReason) return end(r, 'idle');
 
-      const lim = detectLimit(r);
+      const lim = detectTurnLimit(r);
       // the first failure in auto mode on an account: the same turn once more with acceptEdits; if that works,
       // the account stays on acceptEdits (whatever words the CLI used to refuse auto mode)
       if (!lim.limited && autoUsed && !this.autoModeOk.has(acct.id)) {
