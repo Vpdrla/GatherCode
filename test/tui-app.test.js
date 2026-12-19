@@ -49,7 +49,7 @@ test('applyKey edits the input line', () => {
   assert.deepEqual(applyKey('a', 'x', k({ ctrl: true })), { value: 'a' });
 });
 
-test('team bar shows members with status and account', async () => {
+test('panes show each member\'s status, tool and account', async () => {
   const { hub, ui } = setup();
   hub.emit({ type: 'lead', member: 'cl', reason: 'votes' });
   hub.emit({ type: 'turn_start', member: 'cl', turn: 1, label: 'work' });
@@ -59,12 +59,16 @@ test('team bar shows members with status and account', async () => {
   hub.emit({ type: 'plan_final', plan: { stages: [{ id: 's1', name: 'Build', goal: '' }], tasks: [{ id: 't1', title: 'Design the API', owner: 'cl', status: 'in_progress', depends_on: [], stage: 's1' }] }, dissent: [] });
   await tick();
   const f = frame(ui);
-  assert.match(f, /cl★ ◐working \(work\) \[design,review\] opus @main/);
-  assert.match(f, /ag ○idle \[auto\] pro @spare/);
-  assert.match(f, /cx ⏸out of usage→\d\d:\d\d \[testing\] @team/);
+  assert.match(f, /cl ★ ◐ working on tasks/);
+  assert.match(f, /ag ○ idle\s+Antigravity\/pro/);
+  assert.match(f, /cx ⏸ out of usage until \d\d:\d\d/);
+  assert.doesNotMatch(f, /\[design,review\]/, 'roles are in /team list, not on every screen');
   assert.match(f, /Building the login form/);
   assert.match(f, /◐ t1 Design the API \(cl\)/);
   assert.match(f, /personal → spare/);
+  ui.stdin.write('\x07'); // one member large: the full header
+  await tick();
+  assert.match(frame(ui), /Claude Code\/opus @main/);
   ui.unmount();
 });
 
@@ -98,14 +102,19 @@ test('slash command output and Tab focus', async () => {
   ui.stdin.write('\r');
   await tick();
   let f = frame(ui);
-  assert.match(f, /\/team add <name>/, 'multi-line output is shown in full, not cut to one chat row');
-  assert.match(f, /\/sessions/);
+  assert.match(f, /\/team list\|add\|set\|remove/, 'multi-line output is shown in full, not cut to one chat row');
+  assert.match(f, /more lines \(↓ or PgDn\)/);
+  for (let i = 0; i < 12; i++) ui.stdin.write('\x1b[B');
+  await tick();
+  f = frame(ui);
+  assert.match(f, /\/sessions/, 'long output scrolls');
+  assert.match(f, /\/quit/);
   assert.match(f, /Enter or Esc to close/);
   ui.stdin.write('\r');
   await tick();
   f = frame(ui);
   assert.doesNotMatch(f, /Enter or Esc to close/);
-  assert.match(f, /● cl/, 'team panes are back');
+  assert.match(f, /cl ★/, 'team panes are back');
   ui.stdin.write('\t');
   await tick();
   assert.equal(store.getState().focus, 'ag');
@@ -181,10 +190,9 @@ test('team view shows every member in its own pane, grouped by tool', async () =
   const { ui } = setup({ width: 100 });
   await tick();
   const f = frame(ui);
-  for (const h of ['● cl ★lead · Claude Code', '● ag · Antigravity', '● cx · Codex']) assert.match(f, new RegExp(h));
+  for (const h of ['cl ★ ○ idle\\s+Claude Code', 'ag ○ idle\\s+Antigravity', 'cx ○ idle\\s+Codex']) assert.match(f, new RegExp(h));
   assert.match(f, /Board/, 'board stays visible on the right');
-  assert.ok(f.indexOf('● cl ·') < f.indexOf('● ag ·') && f.indexOf('● ag ·') < f.indexOf('● cx ·'));
-  assert.match(f, /Claude Code ▸?.*cl/);
+  assert.ok(f.indexOf('cl ★') < f.indexOf('ag ○') && f.indexOf('ag ○') < f.indexOf('cx ○'));
   for (const line of f.split('\n')) assert.ok(stringWidth(line) <= 100, `line too wide: ${line}`);
   ui.unmount();
 });
@@ -201,13 +209,14 @@ test('panes follow tool order, not team order, and Ctrl+G opens one member large
   const ui = render(html`<${App} store=${store} engine=${engine} width=${100} height=${30} />`);
   await tick();
   let f = frame(ui);
-  assert.ok(f.indexOf('● c1 ·') < f.indexOf('● c2 ·') && f.indexOf('● c2 ·') < f.indexOf('● g1 ·'), f);
+  assert.ok(f.indexOf('c1 ○') < f.indexOf('c2 ○') && f.indexOf('c2 ○') < f.indexOf('g1 ○'), f);
   ui.stdin.write('\x07');
   await tick();
   assert.equal(store.getState().view, 'focus');
   f = frame(ui);
-  assert.match(f, /● c1 ·/, 'the first pane (tool order) is selected');
-  assert.doesNotMatch(f, /● g1 ·/);
+  assert.match(f, /c1 ○ idle\s+Claude Code/, 'the first pane (tool order) is selected');
+  assert.doesNotMatch(f, /g1 ○ idle\s+Antigravity/);
+  assert.match(f, /▸c1/, 'the member bar shows who is selected when one member is large');
   ui.stdin.write('\x07');
   await tick();
   assert.equal(store.getState().view, 'team');

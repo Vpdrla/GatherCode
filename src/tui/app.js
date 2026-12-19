@@ -1,11 +1,15 @@
 // The GatherCode screen: header, team bar, focused member | board, team chat, input + overlays.
 import { useState, useSyncExternalStore, useRef } from 'react';
 import { Box, useInput, useWindowSize, render } from 'ink';
-import { html, Header, TeamBar, MemberPane, BoardPane, ChatPane, InputLine, PermissionOverlay, ApprovalOverlay, QuestionOverlay, TermsOverlay, InfoPane, FinalBanner, TeamView } from './components.js';
+import { html, Header, TeamBar, MemberPane, BoardPane, ChatPane, InputLine, SuggestBox, PermissionOverlay, ApprovalOverlay, QuestionOverlay, TermsOverlay, InfoPane, FinalBanner, TeamView } from './components.js';
+import { suggest } from './complete.js';
+import { loadRoles } from '../roles.js';
+import { TOOLS } from '../tools/index.js';
 import { parseInput, runCommand } from './commands.js';
 import { applyKey } from './input.js';
 
-const HINT = 'Message the lead · @name for one member · /help · Tab select member · Ctrl+G zoom';
+const HINT = 'Message the lead · @name one member · / commands · Tab next member · Ctrl+G zoom';
+const MAX_SUGGEST = 6;
 
 export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride, height: hOverride }) {
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
@@ -16,10 +20,33 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
   const inputRef = useRef('');
   const history = useRef({ list: [], i: -1 });
   const set = (v) => {
+    if (v !== inputRef.current) setSel(0);
     inputRef.current = v;
     setInput(v);
   };
   const notice = (text, level = 'info') => store.dispatch({ type: 'ui/notice', text, level });
+  const show = (text) => (String(text).includes('\n') ? store.dispatch({ type: 'ui/info', text }) : notice(text));
+  const [sel, setSel] = useState(0);
+  const roleNames = useRef(null);
+
+  // what the suggestions can offer: members, roles, tools, accounts, tasks
+  const sctx = {
+    members: () => store.getState().order,
+    memberTools: () => Object.fromEntries(Object.values(store.getState().members).map((m) => [m.name, m.tool])),
+    tasks: () => store.getState().board.tasks.map((t) => t.id),
+    tools: () => Object.keys(TOOLS),
+    accounts: () => cmdCtx.accounts?.list?.() ?? [],
+    roles: () => {
+      if (!roleNames.current) {
+        try {
+          roleNames.current = [...loadRoles({ root: cmdCtx.root ?? process.cwd(), ...(cmdCtx.roleHome ? { home: cmdCtx.roleHome } : {}) }).keys()];
+        } catch {
+          roleNames.current = [];
+        }
+      }
+      return roleNames.current;
+    },
+  };
 
   const submit = (text) => {
     const ov = store.getState().overlays;
@@ -34,11 +61,13 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
     if (text.trim()) history.current = { list: [...history.current.list, text].slice(-50), i: -1 };
     if (p.kind === 'error') return notice(p.text, 'warn');
     if (p.kind === 'command') {
+      roleNames.current = null; // a /role command may have changed them
       const r = runCommand(p, { ...cmdCtx, engine });
-      if (r.notice) r.notice.includes('\n') ? store.dispatch({ type: 'ui/info', text: r.notice }) : notice(r.notice);
-      r.later?.then((text) => text && notice(text));
+      if (r.notice) show(r.notice);
+      r.later?.then((text) => text && show(text), (e) => notice(e.message, 'warn'));
       const a = r.action;
       if (!a) return;
+      if (a.type === 'edit') return actions.edit ? actions.edit(a.file, a.after) : notice(`Edit ${a.file} in your editor.`);
       if (a.type === 'view') store.dispatch({ type: 'ui/view', view: a.view });
       else if (a.type === 'quit') actions.quit?.();
       else if (a.type === 'attach') actions.attach?.(a.name);
@@ -77,11 +106,25 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
       return;
     }
     if (st.overlays.info && (key.return || key.escape)) return store.dispatch({ type: 'ui/closeOverlay', which: 'info' });
+    if (st.overlays.info && (key.upArrow || key.downArrow) && !inputRef.current) return store.dispatch({ type: 'ui/scroll', delta: key.upArrow ? 1 : -1 });
     if (key.escape) {
       if (st.overlays.approval) return store.dispatch({ type: 'ui/closeOverlay', which: 'approval' });
       if (st.overlays.question) return store.dispatch({ type: 'ui/closeOverlay', which: 'question' });
       if (st.view !== 'team') return store.dispatch({ type: 'ui/view', view: 'team' });
       return set('');
+    }
+    const offer = st.overlays.approval || st.overlays.question ? [] : suggest(inputRef.current, sctx).items.slice(0, MAX_SUGGEST);
+    const pickable = offer.filter((x) => x.insert != null);
+    const chosen = pickable[Math.min(sel, pickable.length - 1)];
+    if (key.tab && !key.shift && chosen) return set(chosen.insert);
+    if ((key.upArrow || key.downArrow) && pickable.length > 1 && history.current.i < 0) return setSel((i) => (i + (key.upArrow ? pickable.length - 1 : 1)) % pickable.length);
+    if (key.return && chosen && isPartial(inputRef.current, chosen)) {
+      // Enter on a half-typed word takes the suggestion; a command with nothing more to type runs at once
+      if (/^\/\S+$/.test(chosen.insert)) {
+        set('');
+        return submit(chosen.insert);
+      }
+      return set(chosen.insert);
     }
     if (key.tab) return store.dispatch({ type: 'ui/focusNext', dir: key.shift ? -1 : 1 });
     if (key.ctrl && ch === 'g') return store.dispatch({ type: 'ui/view', view: 'focus' }); // team ↔ one member large
@@ -117,17 +160,22 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
       : ov.approval
         ? html`<${ApprovalOverlay} approval=${ov.approval} board=${state.board} width=${width} height=${Math.floor(height / 2)} />`
         : null;
-  const chatH = narrow ? 3 : 5;
+  const offer = ov.approval || ov.question || ov.permission ? [] : suggest(input, sctx).items.slice(0, MAX_SUGGEST);
+  const pickable = offer.filter((x) => x.insert != null);
+  const selected = pickable.length ? offer.indexOf(pickable[Math.min(sel, pickable.length - 1)]) : -1;
+  const suggestH = offer.length;
+  const barH = state.view === 'team' && !ov.info ? 0 : 1;
+  const chatH = Math.max(narrow ? 2 : 3, (narrow ? 3 : 5) - suggestH);
   const overlayH = overlay ? (ov.terms && !ov.permission ? 9 : ov.approval && !ov.permission && !ov.question ? Math.min(Math.floor(height / 2), (ov.approval.plan?.tasks?.length ?? 0) + 4 + (ov.approval.gate ? 1 : 0) + (ov.approval.pr ? 1 : 0)) : 5) : 0;
   const finalH = state.final ? 4 : 0;
-  const mainH = Math.max(5, height - 2 - (narrow ? 3 : 2) - chatH - 2 - overlayH - finalH);
+  const mainH = Math.max(5, height - 2 - barH - chatH - 2 - overlayH - finalH - suggestH); // header, slack, input
   const focus = state.members[state.focus];
 
   const colors = state.colors ?? {};
   const board = (w, h) => html`<${BoardPane} board=${state.board} members=${state.members} colors=${colors} width=${w} height=${h} />`;
   const boardHeight = (h) => Math.max(4, Math.min(state.board.stages.length + state.board.tasks.length + 4, Math.floor(h / 3)));
   let main;
-  if (ov.info) main = html`<${InfoPane} text=${ov.info.text} width=${width} height=${mainH} />`;
+  if (ov.info) main = html`<${InfoPane} text=${ov.info.text} top=${ov.info.top ?? 0} width=${width} height=${mainH} />`;
   else if (state.view === 'plan') main = board(width, mainH);
   else if (state.view === 'team') {
     // every AI in its own colored pane; the board on the right when there is room, else below
@@ -152,13 +200,24 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
   const hint = ov.approval ? 'Enter to approve · or type changes and press Enter' : ov.question ? 'Type your answer and press Enter' : state.phase === 'idle' && !state.task && actions.startTask ? 'Describe the task and press Enter' : HINT;
   return html`<${Box} flexDirection="column" width=${width}>
     <${Header} state=${state} width=${width} />
-    <${TeamBar} state=${state} width=${width} />
+    ${barH ? html`<${TeamBar} state=${state} width=${width} />` : null}
     ${main}
     ${state.final ? html`<${FinalBanner} final=${state.final} width=${width} />` : null}
     <${ChatPane} chat=${state.chat} colors=${colors} width=${width} height=${chatH} />
     ${overlay}
+    <${SuggestBox} items=${offer} selected=${selected} width=${width} />
     <${InputLine} value=${input} hint=${hint} width=${width} />
   </${Box}>`;
+}
+
+// the word being typed is shorter than the suggestion (Enter should complete it, not send it)
+function isPartial(value, chosen) {
+  const v = String(value);
+  if (v.endsWith(' ')) return false;
+  const typed = v.split(' ').pop();
+  const offered = chosen.insert.trimEnd().split(' ').pop();
+  if (!typed || typed.toLowerCase() === offered.toLowerCase()) return false; // already complete: send it
+  return offered.toLowerCase().startsWith(typed.toLowerCase());
 }
 
 export function renderApp({ store, engine, actions, cmdCtx, stdout, stdin }) {

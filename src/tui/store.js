@@ -135,6 +135,8 @@ export function reduce(state, e) {
     case 'ui/closeOverlay':
       return closeOverlay(state, e.which);
     case 'ui/scroll':
+      // long command output (/help, /doctor) scrolls while it is open; otherwise the selected member's lines
+      if (state.overlays.info) return { ...state, overlays: { ...state.overlays, info: { ...state.overlays.info, top: Math.max(0, Math.min(String(state.overlays.info.text).split('\n').length - 1, (state.overlays.info.top ?? 0) - e.delta)) } } };
       return withMember(state, state.focus, (m) => ({ ...m, scroll: Math.max(0, Math.min(m.lines.length, m.scroll + e.delta)) }));
     case 'ui/scrollEnd':
       return withMember(state, state.focus, (m) => ({ ...m, scroll: 0 }));

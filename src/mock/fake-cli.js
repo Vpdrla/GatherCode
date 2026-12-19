@@ -45,6 +45,12 @@ if (argv.includes('--version')) {
   process.exit(0);
 }
 
+// like the real agy: in stream-json input mode a prompt on the command line is refused
+if (V === 'agy' && flag('--input-format') === 'stream-json' && (argv.includes('-p') || argv.includes('--print') || argv.includes('--prompt'))) {
+  console.error('Error: --input-format stream-json reads prompts from stdin, so a prompt given on the command line is not allowed');
+  process.exit(2);
+}
+
 const DELAY = Number(process.env.FAKE_DELAY || 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const list = (name) => (process.env[name] || '').split(',').map((s) => s.trim()).filter(Boolean);

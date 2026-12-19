@@ -185,9 +185,12 @@ Try empty input, huge input and unicode on everything you touch. Run ./scripts/s
 The description is a single line and everything after it is the instructions. Members with the role see both
 every time they plan, work or review, no matter which tool they run on. The lead sees all role descriptions when it
 divides the work, and `auto` members choose from them. If two roles have the same name, a project role beats your
-own, and yours beats the built-in one. In the UI, use `/role list|show|add|remove`; a role added mid-run takes
-effect on each member's next turn. `gathercode doctor` points out roles in `team.json` that don't have a
-description yet.
+own, and yours beats the built-in one.
+
+In the UI, `/role give <member> design,review` sets a member's roles, `/role add <name> <what it does>` makes a new
+one, and `/role edit <name>` opens it in your editor (`$VISUAL` or `$EDITOR`, Notepad on Windows, otherwise nano).
+Editing a built-in role copies it into the project first. Changes take effect on each member's next turn.
+`gathercode doctor` points out roles in `team.json` that don't have a description yet.
 
 ## How a run goes
 
@@ -222,10 +225,14 @@ A run usually goes like this, though the steps can overlap:
 ### The screen
 
 - The default view has one pane per member, grouped by tool: Claude Code, Antigravity, Codex, then OpenCode.
+- The small panes keep to what matters: what the member says, the tools it uses and errors. A line that repeats is
+  shown once (`×3`). `Ctrl+G` zooms in on one member and shows every line, thinking and tool output included.
+- The top line of a pane shows the member's name, `★` if it's the lead, what it's doing (`working on t2`,
+  `reviewing the plan`) and, dimmed, its tool and account. If a member fails, the full reason is shown in red.
 - Each tool has its own color: orange for Claude Code, blue for Antigravity, green for Codex and purple for
   OpenCode. Members on the same tool get different shades of that color.
-- A member's color is used for its pane border, its spot in the team bar at the top, its name in the team chat and
-  its tasks on the board, so it's easy to tell who's doing what.
+- A member's color is used for its pane border, its name in the team chat and its tasks on the board, so it's easy
+  to tell who's doing what.
 - The selected member has a double border, and a member that failed has a red one.
 - The board is on the right in wide terminals and at the bottom in narrow ones. If there are too many members to
   fit, you see the panes around the selected one, and Tab brings the others into view.
@@ -236,12 +243,14 @@ A run usually goes like this, though the steps can overlap:
 |---|---|
 | plain text | To the lead (an instruction for the whole team) |
 | `@name text` | Directly to that member |
-| `Tab` / `Shift+Tab` | Select a member (double border) |
+| `Tab` / `Shift+Tab` | Select a member (double border), when no suggestion is showing |
 | `Ctrl+G` | Switch between all panes and the selected member zoomed in (also `/focus` and `/grid`). `/plan` shows the board full size |
 | `Alt+1`…`Alt+9` | Select a member by its position |
 | `PgUp` / `PgDn` / `End` | Scroll the output |
 | `Esc` | Close a window · deny in the permission window |
-| `↑` `↓` | Input history |
+| `/` | Shows the commands; as you type, what can follow (subcommands, member, role, tool and account names) |
+| `Tab` / `Enter` on a suggestion | Take it (`↑` `↓` pick another) |
+| `↑` `↓` | Input history, or scroll long output such as `/help` and `/doctor` |
 
 | Command | Action |
 |---|---|
@@ -251,7 +260,10 @@ A run usually goes like this, though the steps can overlap:
 | `/lead <name>` | Change the lead |
 | `/approve [changes]` | Approve the plan or request changes |
 | `/diff <name\|task>` | What that member (or the task's owner) has changed so far |
-| `/team …`, `/account …`, `/role …` | Manage the team, accounts and roles (`/account add` opens the sign-in) |
+| `/team …`, `/account …` | Manage the team and accounts (`/account add` opens the sign-in) |
+| `/role give\|add\|edit\|show\|list\|remove` | Give members roles and write your own (see [Roles](#roles)) |
+| `/trust [yes\|remove]` | See the project's own MCP servers, hooks and plugins, and trust them for running members |
+| `/doctor`, `/skills` | Check tools, accounts and setup, or list the skills members share |
 | `/sessions`, `/resume` | List past sessions, or resume a stopped one |
 | `/help`, `/quit` | Show help, or quit (`Ctrl+C` works too) |
 
