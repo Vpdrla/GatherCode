@@ -3,8 +3,8 @@
 [![CI](https://github.com/Vpdrla/GatherCode/actions/workflows/ci.yml/badge.svg)](https://github.com/Vpdrla/GatherCode/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-GatherCode runs a team of AI coding agents (Claude Code, Antigravity, Codex and OpenCode) on one task, from a
-single terminal, using the accounts you have. The agents talk to each other, agree on a plan, split up the work and
+GatherCode runs a team of AI coding agents (Claude Code, Antigravity, Codex, OpenCode, Gemini CLI, Qwen Code,
+Copilot CLI and Amp) on one task, from a single terminal, using the accounts you have. The agents talk to each other, agree on a plan, split up the work and
 run in parallel. If one account runs out of usage, that agent moves to the next account on its list and picks up
 the same conversation.
 
@@ -16,9 +16,9 @@ What you get:
 - Give each member one or more roles, or set `auto` and let those members divide the work between themselves.
 - The flow is kickoff, lead election, planning, your approval, then the work itself. Any member can propose a
   change along the way and the lead decides. Members message each other directly and ask each other for reviews.
-- Members are the real CLIs (`claude`, `agy`, `codex`, `opencode`), so subagents, MCP servers, web search and the
+- Members are the real CLIs (`claude`, `agy`, `codex`, `opencode`, `gemini`, `qwen`, `copilot`, `amp`), so subagents, MCP servers, web search and the
   rest of each tool's features keep working. `/attach` opens a member's CLI if you want to talk to it yourself.
-- The `SKILL.md` skills you already use in any of the four tools, plus the skills from the Claude Code plugins you
+- The `SKILL.md` skills you already use in any of these tools, plus the skills from the Claude Code plugins you
   have installed, are available to every member.
 - In a git repository each member works in its own worktree and branch. A member's work is merged in before
   anything that depends on it starts, and everything ends up on `gathercode/<session>/integration`.
@@ -34,8 +34,22 @@ What you get:
 | Antigravity | see [antigravity.google/docs/cli/install](https://antigravity.google/docs/cli/install) | `HOME` per account (see the macOS/Windows note below) |
 | Codex | `npm install -g @openai/codex` ([repo](https://github.com/openai/codex)) | `CODEX_HOME` per account |
 | OpenCode | `npm install -g opencode-ai` ([docs](https://opencode.ai/docs)) | `XDG_CONFIG_HOME` / `XDG_DATA_HOME` per account |
+| Gemini CLI | `npm install -g @google/gemini-cli` ([repo](https://github.com/google-gemini/gemini-cli)) | `GEMINI_CLI_HOME` per account |
+| Qwen Code | `npm install -g @qwen-code/qwen-code` ([repo](https://github.com/QwenLM/qwen-code)) | `QWEN_HOME` per account |
+| Copilot CLI | `npm install -g @github/copilot` ([repo](https://github.com/github/copilot-cli)) | `COPILOT_HOME` per account (see the note below) |
+| Amp | `npm install -g @sourcegraph/amp` ([ampcode.com](https://ampcode.com)) | `XDG_CONFIG_HOME` / `XDG_DATA_HOME` per account |
 
-Gemini CLI isn't supported. Use Antigravity instead.
+Notes on the newer tools:
+
+- **Gemini CLI:** since June 2026 a personal Google sign-in (free or Google AI Pro/Ultra) works only in Antigravity.
+  Gemini CLI still works with a Gemini API key or Gemini Code Assist on Google Cloud. To give an account its own
+  key, put `GEMINI_API_KEY=...` in `.gemini/.env` in that account's folder.
+- **Copilot CLI:** it keeps its sign-in in the system keychain where there is one. Separate `COPILOT_HOME` folders
+  may then share one GitHub login, so use one Copilot account per machine, or sign in with a token per account.
+- **Amp:** a headless run stops when Amp wants to ask before a risky command. Give Amp members `permission: yolo`
+  if they should run everything.
+- **Gemini CLI and Qwen Code** can't ask for approval when they run headless, and without it they can't edit files
+  or run commands. So `permission: auto` lets them act; GatherCode's gate and reviews still check their work.
 
 ## Quick start
 
@@ -148,7 +162,7 @@ gathercode team         # shows the team and checks it
 | Field | Meaning |
 |---|---|
 | `name` | Member name, used as `@name` in the UI and in messages |
-| `tool` | `claude` · `agy` · `codex` · `opencode` |
+| `tool` | `claude` · `agy` · `codex` · `opencode` · `gemini` · `qwen` · `copilot` · `amp` |
 | `model`, `effort` | Model and reasoning effort passed to the tool (empty: the tool's default) |
 | `roles` | One or more roles, e.g. `["design", "review"]`, including [your own](#roles). With `"auto"`, the auto members split whatever work is left |
 | `accounts` | Accounts of the same tool, used in order. When one runs out, the next one takes over |
@@ -224,13 +238,15 @@ A run usually goes like this, though the steps can overlap:
 
 ### The screen
 
-- The default view has one pane per member, grouped by tool: Claude Code, Antigravity, Codex, then OpenCode.
+- The default view has one pane per member, grouped by tool: Claude Code, Antigravity, Codex, OpenCode, Gemini CLI,
+  Qwen Code, Copilot CLI, then Amp.
 - The small panes keep to what matters: what the member says, the tools it uses and errors. A line that repeats is
   shown once (`×3`). `Ctrl+G` zooms in on one member and shows every line, thinking and tool output included.
 - The top line of a pane shows the member's name, `★` if it's the lead, what it's doing (`working on t2`,
   `reviewing the plan`) and, dimmed, its tool and account. If a member fails, the full reason is shown in red.
-- Each tool has its own color: orange for Claude Code, blue for Antigravity, green for Codex and purple for
-  OpenCode. Members on the same tool get different shades of that color.
+- Each tool has its own color: orange for Claude Code, blue for Antigravity, green for Codex, purple for OpenCode,
+  cyan for Gemini CLI, pink for Qwen Code, silver for Copilot CLI and yellow for Amp. Members on the same tool get
+  different shades of that color.
 - A member's color is used for its pane border, its name in the team chat and its tasks on the board, so it's easy
   to tell who's doing what.
 - The selected member has a double border, and a member that failed has a red one.
@@ -370,7 +386,7 @@ The UI connects to the background process over `127.0.0.1` using a random key th
 ## Sandbox
 
 ```bash
-gathercode sandbox build                # once: builds the image (Node.js, git, Claude Code, Codex, OpenCode)
+gathercode sandbox build                # once: builds the image (Node.js, git and every npm-installed CLI above)
 gathercode --sandbox "add a login page" # or "sandbox": true in .gathercode/team.json
 ```
 
@@ -471,13 +487,16 @@ know. `gathercode doctor` tells you if a CLI is too old for something GatherCode
 A project can include its own code for members to run: MCP servers (in `.gathercode/config.json`, `.mcp.json`,
 `.agents/mcp_config.json` or `opencode.json`), Claude Code hooks, helper commands and plugins (in
 `.claude/settings.json`), Antigravity hooks and plugins (`.agents/hooks.json`, `.agents/plugins/`), OpenCode
-plugins, and Codex project settings (`.codex/`). Normally each CLI would ask you before running these, but
+plugins, Codex project settings (`.codex/`), Gemini CLI and Qwen Code settings (`.gemini/settings.json`,
+`.qwen/settings.json`: MCP servers, hooks, tool commands) and Copilot CLI's (`.github/mcp.json`,
+`.copilot/mcp-config.json`, `.github/hooks/`). Normally each CLI would ask you before running these, but
 GatherCode runs the CLIs without their own screens, so it asks you itself:
 
 ```
 This project has its own MCP servers, hooks or plugins that members' CLIs would run:
-  For Claude Code members:
+  For Claude Code, Qwen Code and Copilot CLI members:
     .mcp.json: MCP server "files": npx files-mcp
+  For Claude Code members:
     .claude/settings.json: PreToolUse hook: ./audit.sh
 Trust this project and let members run them? [y/N]
 ```
@@ -491,6 +510,10 @@ Until you say yes, members run without them:
 - Antigravity and OpenCode get GatherCode's servers instead of the project's. Antigravity also runs without the
   project's hooks, and OpenCode without its plugins (`--pure`).
 - Codex isn't told to trust the folder.
+- Gemini CLI gets a `.gemini/settings.json` with only GatherCode's servers for the turn (no project servers, hooks or
+  tool commands); it's put back afterwards. Qwen Code is limited to GatherCode's servers
+  (`--allowed-mcp-server-names`). Copilot CLI gets only GatherCode's servers; in a project you trust, GatherCode
+  passes the project's own servers to it as well.
 
 Antigravity has no way to switch off a project's own plugins (`.agents/plugins/`). They're listed so you know about
 them, but GatherCode can't stop agy from loading them. Your own setup isn't affected. Projects that contain none of
@@ -530,7 +553,7 @@ this notice the first time you run it, and the team only starts once you accept 
 ## Development
 
 ```bash
-npm test          # covers all four tools' output formats, account switching, lead election, planning,
+npm test          # covers every tool's output format, account switching, lead election, planning,
                   # proposals, stall detection, doctor, the setup wizard and the UI, using fake CLIs
 npm run demo      # = gathercode --mock
 ```

@@ -38,11 +38,7 @@ function claudeSettings(items, dir, where) {
   if (r.missing) return;
   if (r.unreadable) return items.push({ tool: 'claude', where, what: 'could not be read, so it counts as code to trust' });
   const s = isObj(r.data) ? r.data : {};
-  for (const [event, groups] of Object.entries(isObj(s.hooks) ? s.hooks : {})) {
-    for (const g of Array.isArray(groups) ? groups : []) {
-      for (const h of Array.isArray(g?.hooks) ? g.hooks : []) items.push({ tool: 'claude', where, what: `${event} hook: ${h?.command ?? h?.url ?? h?.prompt ?? JSON.stringify(h)}` });
-    }
-  }
+  hooksIn(items, 'claude', where, s);
   for (const k of CLAUDE_HELPERS) if (s[k]) items.push({ tool: 'claude', where, what: `${k}: ${s[k]}` });
   if (s.statusLine) items.push({ tool: 'claude', where, what: `status line: ${s.statusLine.command ?? JSON.stringify(s.statusLine)}` });
   for (const [p, on] of Object.entries(isObj(s.enabledPlugins) ? s.enabledPlugins : {})) if (on) items.push({ tool: 'claude', where, what: `plugin: ${p}` });
@@ -76,6 +72,40 @@ function opencodeConfig(items, dir) {
   }
 }
 
+// hooks in a { hooks: { Event: [{ hooks: [{ command }] }] } } settings file (Claude Code, Gemini CLI, Qwen Code)
+function hooksIn(items, tool, where, s) {
+  for (const [event, groups] of Object.entries(isObj(s?.hooks) ? s.hooks : {})) {
+    for (const g of Array.isArray(groups) ? groups : []) {
+      for (const h of Array.isArray(g?.hooks) ? g.hooks : []) items.push({ tool, where, what: `${event} hook: ${h?.command ?? h?.url ?? h?.prompt ?? JSON.stringify(h)}` });
+    }
+  }
+}
+
+// Gemini CLI / Qwen Code workspace settings: MCP servers, hooks and tool commands
+function geminiStyle(items, dir, where, tool) {
+  const r = readJson(path.join(dir, where));
+  if (r.missing) return;
+  if (r.unreadable) return items.push({ tool, where, what: 'could not be read, so it counts as code to trust' });
+  mcpFile(items, dir, where, tool);
+  hooksIn(items, tool, where, r.data);
+  const t = isObj(r.data?.tools) ? r.data.tools : {};
+  for (const k of ['discoveryCommand', 'callCommand']) if (t[k]) items.push({ tool, where, what: `tools.${k}: ${t[k]}` });
+}
+
+// Copilot CLI: project MCP settings and hooks
+function copilotConfig(items, dir) {
+  mcpFile(items, dir, '.github/mcp.json', 'copilot');
+  mcpFile(items, dir, '.copilot/mcp-config.json', 'copilot');
+  const abs = path.join(dir, '.github', 'hooks');
+  let names = [];
+  try {
+    names = fs.readdirSync(abs).filter((f) => f.endsWith('.json') && fs.statSync(path.join(abs, f)).isFile());
+  } catch {
+    return;
+  }
+  for (const f of names.sort()) items.push({ tool: 'copilot', where: `.github/hooks/${f}`, what: `hooks (${fileHash(path.join(abs, f))})` });
+}
+
 // Antigravity: workspace hooks and plugins
 function agyExtras(items, dir) {
   const hooks = path.join(dir, '.agents', 'hooks.json');
@@ -100,7 +130,7 @@ function codexConfig(items, dir) {
   for (const f of names.sort()) items.push({ tool: 'codex', where: `.codex/${f}`, what: `Codex project settings (${fileHash(path.join(abs, f))})` });
 }
 
-// → [{ tool: 'gathercode'|'claude'|'agy'|'opencode'|'codex', where, what }]
+// → [{ tool: 'gathercode'|'claude'|'agy'|'opencode'|'codex'|'gemini'|'qwen'|'copilot', where, what }]
 export function projectRunnables(dir) {
   const items = [];
   mcpFile(items, dir, '.gathercode/config.json', 'gathercode');
@@ -111,8 +141,15 @@ export function projectRunnables(dir) {
   agyExtras(items, dir);
   opencodeConfig(items, dir);
   codexConfig(items, dir);
+  geminiStyle(items, dir, '.gemini/settings.json', 'gemini');
+  geminiStyle(items, dir, '.qwen/settings.json', 'qwen');
+  copilotConfig(items, dir);
   return items;
 }
+
+// .mcp.json is read by Claude Code, Qwen Code and Copilot CLI (kept as one item so trust you gave stays)
+const SHARED = { '.mcp.json': ['claude', 'qwen', 'copilot'] };
+const toolsOf = (i) => SHARED[i.where] ?? [i.tool];
 
 const fingerprint = (items) => crypto.createHash('sha256').update(JSON.stringify(items.map((i) => [i.tool, i.where, i.what]))).digest('hex');
 const keyOf = (dir) => {
@@ -145,7 +182,7 @@ export function trustState(dir, { home = gathercodeHome() } = {}) {
   const items = projectRunnables(dir);
   const explicit = items.length > 0 && readTrust(home).projects[keyOf(dir)]?.fingerprint === fingerprint(items);
   const trusted = !items.length || explicit;
-  return { items, trusted, explicit, untrustedTools: trusted ? [] : [...new Set(items.map((i) => i.tool))] };
+  return { items, trusted, explicit, untrustedTools: trusted ? [] : [...new Set(items.flatMap(toolsOf))] };
 }
 
 export function trustProject(dir, { home = gathercodeHome() } = {}) {
@@ -162,14 +199,20 @@ export function forgetProject(dir, { home = gathercodeHome() } = {}) {
   return had;
 }
 
-const TOOL_LABEL = { gathercode: 'every member', claude: 'Claude Code members', agy: 'Antigravity members', opencode: 'OpenCode members', codex: 'Codex members' };
+const TOOL_LABEL = { gathercode: 'every member', claude: 'Claude Code', agy: 'Antigravity', opencode: 'OpenCode', codex: 'Codex', gemini: 'Gemini CLI', qwen: 'Qwen Code', copilot: 'Copilot CLI' };
+const names = (tools) => (tools[0] === 'gathercode' ? 'every member' : `${tools.map((t) => TOOL_LABEL[t] ?? t).join(', ').replace(/, ([^,]*)$/, ' and $1')} members`);
 
 export function formatRunnables(items) {
+  const groups = new Map();
+  for (const i of items) {
+    const key = toolsOf(i).join(',');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(i);
+  }
+  const rank = (key) => Object.keys(TOOL_LABEL).indexOf(key.split(',')[0]);
   const out = [];
-  for (const tool of Object.keys(TOOL_LABEL)) {
-    const mine = items.filter((i) => i.tool === tool);
-    if (!mine.length) continue;
-    out.push(`  For ${TOOL_LABEL[tool]}:`);
+  for (const [key, mine] of [...groups].sort((a, b) => rank(a[0]) - rank(b[0]))) {
+    out.push(`  For ${names(key.split(','))}:`);
     for (const i of mine) out.push(`    ${i.where}: ${i.what}`);
   }
   return out.join('\n');

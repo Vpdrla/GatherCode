@@ -23,6 +23,9 @@ All notable changes to this project are documented here. The format follows
 - A failing member warns once, not on every retry.
 
 ### Added
+- Four more CLIs as team members: Gemini CLI, Qwen Code, GitHub Copilot CLI and Amp. Each has its own
+  accounts, colors, skill folder, MCP bridge and project-trust handling, and is tested against output these CLIs
+  really produce.
 - Suggestions while typing `/` or `@`: commands, subcommands and member, role, tool and account names
   (`Tab` or `Enter` takes one).
 - In the UI: `/role give`, `/role edit` (opens your editor), `/trust`, `/doctor` and `/skills`; long output scrolls.

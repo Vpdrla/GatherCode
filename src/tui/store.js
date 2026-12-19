@@ -257,8 +257,8 @@ export function reduce(state, e) {
     case 'text':
       return withMember(state, who, (m) => {
         const last = m.lines.at(-1);
-        // agy streams text in small deltas: grow the last line instead of adding one per chunk
-        if (m.tool === 'agy' && last?.kind === 'text' && last.sub === e.sub) {
+        // agy (and any text marked delta) streams in small pieces: grow the last line instead of adding one per piece
+        if ((m.tool === 'agy' || e.delta) && last?.kind === 'text' && last.sub === e.sub) {
           const lines = m.lines.slice(0, -1);
           lines.push({ ...last, text: last.text + e.text });
           return { ...m, lines };

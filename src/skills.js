@@ -106,7 +106,7 @@ export function discoverSkills({ root, home = os.homedir(), env = process.env, e
   const groups = [];
   if (root) {
     groups.push(skillsIn(path.join(root, '.gathercode', 'skills'), 'project'));
-    for (const d of ['.claude/skills', '.agents/skills', '.opencode/skills']) groups.push(skillsIn(path.join(root, d), 'project'));
+    for (const d of ['.claude/skills', '.agents/skills', '.opencode/skills', '.gemini/skills', '.qwen/skills', '.github/skills']) groups.push(skillsIn(path.join(root, d), 'project'));
   }
   for (const d of extraDirs) groups.push(skillsIn(path.resolve(root ?? '.', d), 'extra'));
   if (on('user')) {
@@ -114,6 +114,9 @@ export function discoverSkills({ root, home = os.homedir(), env = process.env, e
     groups.push(skillsIn(path.join(home, '.agents', 'skills'), 'agents'));
     for (const d of ['.gemini/config/skills', '.gemini/skills', '.gemini/antigravity-cli/skills']) groups.push(skillsIn(path.join(home, d), 'antigravity'));
     groups.push(skillsIn(path.join(xdg, 'opencode', 'skills'), 'opencode'));
+    groups.push(skillsIn(path.join(home, '.qwen', 'skills'), 'qwen'));
+    groups.push(skillsIn(path.join(home, '.copilot', 'skills'), 'copilot'));
+    groups.push(skillsIn(path.join(xdg, 'amp', 'skills'), 'amp'));
   }
   if (on('claudePlugins')) groups.push(claudePluginSkills(claudeHome));
   const seen = new Set();
@@ -138,11 +141,14 @@ const SOURCE_LABELS = {
   extra: 'Extra folders (skills.extraDirs)',
   claude: 'Claude Code skills',
   agents: 'Codex skills',
-  antigravity: 'Antigravity skills',
+  antigravity: 'Antigravity and Gemini CLI skills',
   opencode: 'OpenCode skills',
+  qwen: 'Qwen Code skills',
+  copilot: 'Copilot CLI skills',
+  amp: 'Amp skills',
   'claude-plugin': 'Claude Code plugins',
 };
-const SHORT_SOURCES = { project: 'project', extra: 'extra', claude: 'claude', agents: 'codex', antigravity: 'antigravity', opencode: 'opencode', 'claude-plugin': 'claude plugins' };
+const SHORT_SOURCES = { project: 'project', extra: 'extra', claude: 'claude', agents: 'codex', antigravity: 'antigravity', opencode: 'opencode', qwen: 'qwen', copilot: 'copilot', amp: 'amp', 'claude-plugin': 'claude plugins' };
 const plural = (n) => `${n} skill${n === 1 ? '' : 's'}`;
 
 // "claude 3, claude plugins 12": how many skills came from where, in discovery order.

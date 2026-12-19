@@ -53,7 +53,7 @@ test('store add/list/remove persists', () => {
   assert.ok(fs.existsSync(a.dir));
   assert.equal(path.basename(a.dir), 'claude-work');
   assert.throws(() => s.add('claude', 'work'), /already/);
-  assert.throws(() => s.add('gemini', 'x'), /unknown tool/);
+  assert.throws(() => s.add('notatool', 'x'), /unknown tool/);
   s.add('agy', 'personal');
   const again = new AccountStore({ home });
   assert.deepEqual(again.list().map((x) => x.id), ['claude:work', 'agy:personal']);

@@ -24,6 +24,10 @@ export const DEFAULTS = Object.freeze({
     agy: tool('agy'), // add "exclusive": true/false to override (default: true on macOS/Windows)
     codex: tool('codex'),
     opencode: tool('opencode'),
+    gemini: tool('gemini'),
+    qwen: tool('qwen'),
+    copilot: tool('copilot'),
+    amp: tool('amp'),
   },
 });
 

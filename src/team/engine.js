@@ -277,7 +277,7 @@ export class TeamEngine {
       if (isExclusive(s.tool, this.toolCfgs) && !this.gates.has(`tool:${s.tool}`)) this.gates.set(`tool:${s.tool}`, new Semaphore(1));
       // shared folder + bridge config injected into that folder → one turn of that tool at a time, so
       // every run sees its own GC_MEMBER in the injected config
-      if (this.ws.mode === 'shared' && ['agy', 'opencode'].includes(tool.id) && !this.gates.has(`inject:${s.tool}`)) this.gates.set(`inject:${s.tool}`, new Semaphore(1));
+      if (this.ws.mode === 'shared' && (['agy', 'opencode'].includes(tool.id) || tool.injectsWorkspace) && !this.gates.has(`inject:${s.tool}`)) this.gates.set(`inject:${s.tool}`, new Semaphore(1));
       const m = new Member({
         spec: s,
         tool,

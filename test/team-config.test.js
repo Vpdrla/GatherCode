@@ -35,13 +35,13 @@ test('validateTeam flags wrong-tool account and duplicate names', () => {
   const v = validateTeam({ members: [
     { name: 'x', tool: 'claude', accounts: ['personal'] },
     { name: 'x', tool: 'agy', accounts: ['personal'] },
-    { name: 'bad name', tool: 'gemini', accounts: [] },
+    { name: 'bad name', tool: 'notatool', accounts: [] },
   ], lead: 'nobody' }, { accounts: store() });
   assert.equal(v.ok, false);
   const e = v.errors.join('\n');
   assert.match(e, /personal.*claude/);
   assert.match(e, /Duplicate/);
-  assert.match(e, /gemini/);
+  assert.match(e, /notatool/);
   assert.match(e, /Member name/);
   assert.match(e, /account/);
   assert.match(e, /Lead 'nobody'/);

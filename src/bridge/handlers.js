@@ -11,6 +11,7 @@ const SUBAGENT_HOW = {
   codex: (n) => `its instructions are added to that member's next prompt as the "${n}" helper`,
   opencode: (n) => `its instructions are added to that member's next prompt as the "${n}" helper`,
 };
+const helperHow = (n) => `its instructions are added to that member's next prompt as the "${n}" helper`;
 
 export function sanitizeAgentName(name) {
   const s = String(name ?? '')
@@ -196,7 +197,7 @@ export function createBridgeHandlers(ctx) {
       await defineAgentFile(target, { name, description, prompt, by: me });
       board.defineAgent({ by: me, for: target, name, description });
       hub?.emit({ member: target, type: 'agent_defined', by: me, name, description });
-      const how = (SUBAGENT_HOW[m.tool] ?? SUBAGENT_HOW.claude)(name);
+      const how = (SUBAGENT_HOW[m.tool] ?? helperHow)(name);
       return ok(`Defined subagent "${name}" for ${target}. Available from ${target}'s next turn (${how}).`);
     },
 

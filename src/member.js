@@ -107,13 +107,13 @@ export class Member {
       ];
       // the tool's own auto mode, on this account (permission "auto" where the CLI has it)
       const autoUsed = !!this.tool.autoMode && !['yolo', 'ask'].includes(this.spec.permission) && !!this.flags?.has('--permission-mode=auto') && !this.noAutoMode.has(acct.id);
-      const boxed = this.sandbox ? this.sandbox({ command: this.toolCfg.command, args, cwd, env: { ...env, GC_MEMBER: this.name }, acct, turn }) : null;
+      const boxed = this.sandbox ? this.sandbox({ command: this.toolCfg.command, args, cwd, env: { ...env, ...(argOpts.env ?? {}), GC_MEMBER: this.name }, acct, turn }) : null;
       this.current = startTurn({
         command: boxed ? boxed.command : this.toolCfg.command,
         args: boxed ? boxed.args : args,
         stdin: this.tool.stdin(prefix + carry + prompt),
         cwd,
-        env: boxed ? boxed.env : { ...process.env, ...env, ...envFor(this.tool, acct), GC_MEMBER: this.name },
+        env: boxed ? boxed.env : { ...process.env, ...env, ...envFor(this.tool, acct), ...(argOpts.env ?? {}), GC_MEMBER: this.name }, // argOpts.env: what prepare set for this turn
         parser: this.tool.createParser(),
         onEvent: (e) => this.#emit({ ...e, account: acct.name }),
         timeoutMs,

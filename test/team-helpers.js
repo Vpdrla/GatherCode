@@ -18,7 +18,7 @@ export function makeEngine({ members = DEFAULT_MEMBERS, team = {}, env = {}, too
   for (const [tool, name] of extraAccounts) accounts.add(tool, name);
   const hub = new MemoryHub();
   root ??= makeRepo(path.join(tmpDir(), 'work folder ü one'));
-  const toolCfgs = { claude: fakeToolCfg('claude'), agy: fakeToolCfg('agy'), codex: fakeToolCfg('codex'), opencode: fakeToolCfg('opencode'), ...tools };
+  const toolCfgs = { claude: fakeToolCfg('claude'), agy: fakeToolCfg('agy'), codex: fakeToolCfg('codex'), opencode: fakeToolCfg('opencode'), gemini: fakeToolCfg('gemini'), qwen: fakeToolCfg('qwen'), copilot: fakeToolCfg('copilot'), amp: fakeToolCfg('amp'), ...tools };
   const engine = new TeamEngine({
     id,
     task,

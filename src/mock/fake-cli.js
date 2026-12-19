@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stand-in for claude / agy / codex / opencode used by demo mode and tests. Speaks each tool's
 // headless JSON format, follows GatherCode's phase markers and calls the bridge over HTTP.
-//   node fake-cli.js --vendor claude|agy|codex|opencode [...real flags]
+//   node fake-cli.js --vendor claude|agy|codex|opencode|gemini|qwen|copilot|amp [...real flags]
 // Env: FAKE_DELAY ms per event · FAKE_FAIL / FAKE_HANG = "member:phase,..." · FAKE_LIMIT_ACCOUNT = "name,..."
 //      FAKE_LIMIT_PHASE = phase (default: any) · FAKE_OBJECT = "member,..." (object in plan review round 1)
 //      FAKE_PROPOSE = "member,..." · FAKE_CHATTY = "member,..." · FAKE_VOTE = "voter=candidate,*=candidate"
@@ -27,7 +27,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 const argv = process.argv.slice(2);
-const V = ['claude', 'agy', 'codex', 'opencode'].includes(argv[argv.indexOf('--vendor') + 1]) ? argv[argv.indexOf('--vendor') + 1] : 'claude';
+const V = ['claude', 'agy', 'codex', 'opencode', 'gemini', 'qwen', 'copilot', 'amp'].includes(argv[argv.indexOf('--vendor') + 1]) ? argv[argv.indexOf('--vendor') + 1] : 'claude';
+// Qwen Code and Amp write Claude Code's stream
+const F = ['qwen', 'amp'].includes(V) ? 'claude' : V;
 const flag = (f) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : null);
 
 const HELP = {
@@ -35,6 +37,10 @@ const HELP = {
   agy: '-p --input-format --output-format --conversation --model --effort --print-timeout --dangerously-skip-permissions --agent',
   codex: 'exec --json --skip-git-repo-check --model --config --profile --trust --sandbox --approve-for-me --dangerously-bypass-approvals-and-sandbox',
   opencode: 'run --format --model --variant --session --auto --agent',
+  gemini: '--output-format --prompt --model --resume --approval-mode',
+  qwen: '--output-format --mcp-config --model --resume --approval-mode --allowed-mcp-server-names',
+  copilot: '--output-format --additional-mcp-config --model --reasoning-effort --resume --trust-folder --allow-all --allow-all-tools --no-ask-user',
+  amp: '--execute --stream-json --mcp-config --model --effort',
 };
 if (argv.includes('--help')) {
   console.log(`fake ${V}\n${HELP[V]}`);
@@ -64,16 +70,21 @@ function resumeId() {
   if (V === 'claude') return flag('--resume');
   if (V === 'agy') return flag('--conversation');
   if (V === 'codex') return argv.includes('resume') ? argv[argv.indexOf('resume') + 1] : null;
+  if (V === 'gemini' || V === 'qwen') return flag('--resume');
+  if (V === 'copilot') return argv.find((a) => a.startsWith('--resume='))?.slice(9) ?? null;
+  if (V === 'amp') return argv.includes('continue') ? argv[argv.indexOf('continue') + 1] : null;
   return flag('-s');
 }
-const accountDir = { claude: process.env.CLAUDE_CONFIG_DIR, agy: process.env.HOME, codex: process.env.CODEX_HOME, opencode: process.env.XDG_CONFIG_HOME }[V] || '';
-const sid = resumeId() || (V === 'opencode' ? `ses_${crypto.randomBytes(6).toString('hex')}` : crypto.randomUUID());
+const accountDir = { claude: process.env.CLAUDE_CONFIG_DIR, agy: process.env.HOME, codex: process.env.CODEX_HOME, opencode: process.env.XDG_CONFIG_HOME, gemini: process.env.GEMINI_CLI_HOME, qwen: process.env.QWEN_HOME, copilot: process.env.COPILOT_HOME, amp: process.env.XDG_CONFIG_HOME }[V] || '';
+const sid = resumeId() || (V === 'opencode' ? `ses_${crypto.randomBytes(6).toString('hex')}` : V === 'amp' ? `T-${crypto.randomUUID()}` : crypto.randomUUID());
 let step = 0;
 
 // ---- vendor emitters -----------------------------------------------------------------------
 const E = {
   async init() {
-    if (V === 'claude') await emit({ type: 'system', subtype: 'init', session_id: sid, model: 'fake-claude', tools: ['Bash', 'Agent'] });
+    if (F === 'claude') await emit({ type: 'system', subtype: 'init', session_id: sid, model: `fake-${V}`, tools: ['Bash', 'Agent'] });
+    else if (V === 'gemini') await emit({ type: 'init', timestamp: new Date().toISOString(), session_id: sid, model: 'fake-gemini-cli' });
+    else if (V === 'copilot') await emit({ type: 'session.start', data: { sessionId: sid, selectedModel: 'fake-copilot' } });
     else if (V === 'agy') await emit({ event: 'init', cwd: process.cwd(), tools: ['run_command'], model: 'fake-gemini' });
     else if (V === 'codex') {
       await emit({ type: 'thread.started', thread_id: sid });
@@ -81,7 +92,13 @@ const E = {
     } else await emit({ type: 'step_start', sessionID: sid, part: { type: 'step-start' } });
   },
   async text(t, sub) {
-    if (V === 'claude') await emit({ type: 'assistant', ...(sub ? { parent_tool_use_id: sub } : {}), message: { content: [{ type: 'text', text: t }] } });
+    if (F === 'claude') await emit({ type: 'assistant', ...(sub ? { parent_tool_use_id: sub } : {}), message: { content: [{ type: 'text', text: t }] } });
+    else if (V === 'gemini') {
+      for (const part of `${t}\n`.match(/[\s\S]{1,60}/g) ?? []) await emit({ type: 'message', role: 'assistant', content: part, delta: true });
+    } else if (V === 'copilot') {
+      await emit({ type: 'assistant.message_delta', data: { deltaContent: t }, ephemeral: true });
+      await emit({ type: 'assistant.message', data: { content: t, toolRequests: [], outputTokens: 40 } });
+    }
     else if (V === 'agy') {
       step++;
       for (const part of t.match(/[\s\S]{1,60}/g) ?? []) await emit({ event: 'step_update', conversation_id: sid, step_index: step, state: 'ACTIVE', step_type: 'agent_response', text_delta: part });
@@ -91,9 +108,18 @@ const E = {
   },
   async tool(name, input, output) {
     const id = `t_${crypto.randomBytes(4).toString('hex')}`;
-    if (V === 'claude') {
+    if (F === 'claude') {
       await emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
       await emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: output }] } });
+    } else if (V === 'gemini') {
+      const tool = name.startsWith('mcp__') ? `mcp_${name.split('__')[1]}_${name.split('__')[2]}` : name;
+      await emit({ type: 'tool_use', tool_name: tool, tool_id: id, parameters: input });
+      await emit({ type: 'tool_result', tool_id: id, status: 'success', output });
+    } else if (V === 'copilot') {
+      const [, server, mcpTool] = name.startsWith('mcp__') ? name.split('__') : [];
+      const d = { toolCallId: id, toolName: server ? `${server}-${mcpTool}` : name, arguments: input, ...(server ? { mcpServerName: server, mcpToolName: mcpTool } : {}) };
+      await emit({ type: 'tool.execution_start', data: d });
+      await emit({ type: 'tool.execution_complete', data: { toolCallId: id, success: true, result: { content: output } } });
     } else if (V === 'agy') {
       step++;
       await emit({ event: 'step_update', conversation_id: sid, step_index: step, state: 'ACTIVE', step_type: 'tool', tool_name: name, tool_info: { name, parameters: input } });
@@ -108,8 +134,8 @@ const E = {
   },
   async subagent(name, role, work) {
     const id = `sub_${crypto.randomBytes(4).toString('hex')}`;
-    if (V === 'claude') {
-      await emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Agent', input: { subagent_type: name, description: role } }] } });
+    if (F === 'claude') {
+      await emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: V === 'claude' ? 'Agent' : 'Task', input: { subagent_type: name, description: role } }] } });
       await work(id);
       await emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: `${role} done` }] } });
     } else if (V === 'agy') {
@@ -129,7 +155,14 @@ const E = {
   },
   async done(ok, text) {
     if (V === 'claude') await emit({ type: 'result', subtype: ok ? 'success' : 'error_during_execution', is_error: !ok, result: text, session_id: sid, total_cost_usd: ok ? 0.0123 : 0, usage: { input_tokens: 1200, output_tokens: 300 } });
-    else if (V === 'agy') await emit({ event: 'result', conversation_id: sid, status: ok ? 'SUCCESS' : 'ERROR', response: ok ? text : '', ...(ok ? {} : { error: text }), usage: { input_tokens: 1400, output_tokens: 380 } });
+    else if (F === 'claude') await emit({ type: 'result', subtype: ok ? 'success' : 'error_during_execution', is_error: !ok, ...(ok ? { result: text } : { error: V === 'amp' ? text : { message: text } }), session_id: sid, usage: { input_tokens: 1000, output_tokens: 260 } });
+    else if (V === 'gemini') {
+      if (!ok) await emit({ type: 'error', severity: 'error', message: text });
+      await emit({ type: 'result', status: ok ? 'success' : 'error', ...(ok ? {} : { error: { type: 'Error', message: text } }), stats: { input_tokens: 1000, output_tokens: 240 } });
+    } else if (V === 'copilot') {
+      if (!ok) await emit({ type: 'session.error', data: { errorType: 'query', message: text } });
+      await emit({ type: 'result', sessionId: sid, exitCode: ok ? 0 : 1, usage: { premiumRequests: 1 } });
+    } else if (V === 'agy') await emit({ event: 'result', conversation_id: sid, status: ok ? 'SUCCESS' : 'ERROR', response: ok ? text : '', ...(ok ? {} : { error: text }), usage: { input_tokens: 1400, output_tokens: 380 } });
     else if (V === 'codex') {
       if (ok) await emit({ type: 'turn.completed', usage: { input_tokens: 1100, cached_input_tokens: 200, output_tokens: 250 } });
       else {
@@ -203,7 +236,7 @@ async function main() {
 
   await E.init();
   if (process.env.FAKE_LS_SKILLS) {
-    const d = path.join(process.cwd(), { claude: '.claude/skills', agy: '.agents/skills', codex: '.agents/skills', opencode: '.opencode/skills' }[V]);
+    const d = path.join(process.cwd(), { claude: '.claude/skills', agy: '.agents/skills', codex: '.agents/skills', opencode: '.opencode/skills', gemini: '.gemini/skills', qwen: '.qwen/skills', copilot: '.github/skills', amp: '.agents/skills' }[V]);
     const names = fs.existsSync(d) ? fs.readdirSync(d).filter((n) => fs.existsSync(path.join(d, n, 'SKILL.md'))) : [];
     await E.text(`skills: ${names.join(',')}`);
   }
