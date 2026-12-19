@@ -280,7 +280,7 @@ export function TermsOverlay({ text, width }) {
   return html`<${Box} flexDirection="column" width=${width} borderStyle="double" borderColor="red" paddingX=${1}>
     <${Text} bold color="red">Please read before first use</${Text}>
     <${Text} wrap="wrap">${text}</${Text}>
-    <${Text}><${Text} color="green">Enter</${Text}> got it (won't show again)</${Text}>
+    <${Text}><${Text} color="green">Enter</${Text}> accept and start (won't show again) · <${Text} color="red">Esc</${Text}> quit</${Text}>
   </${Box}>`;
 }
 

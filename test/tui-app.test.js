@@ -263,6 +263,20 @@ test('terms notice shows until dismissed', async () => {
   ui.unmount();
 });
 
+test('Esc on the terms notice quits without accepting it', async () => {
+  let accepted = 0;
+  let quit = 0;
+  const { ui, store } = setup({ actions: { acceptTerms: () => accepted++, quit: () => quit++ } });
+  store.dispatch({ type: 'ui/terms', text: 'Terms notice: rotating accounts may break the terms of service.' });
+  await tick();
+  assert.match(frame(ui), /Esc/);
+  ui.stdin.write('\u001b');
+  await tick(80);
+  assert.equal(accepted, 0);
+  assert.equal(quit, 1);
+  ui.unmount();
+});
+
 test('long JSON answers are collapsed in the member pane', async () => {
   const { hub, ui } = setup();
   const json = JSON.stringify({ plan: { tasks: Array.from({ length: 6 }, (_, i) => ({ id: `t${i}`, title: `Task${i}` })) } }, null, 2);

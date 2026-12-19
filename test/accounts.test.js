@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { detectLimit, parseResetAt } from '../src/limits.js';
+import { detectLimit, detectTurnLimit, parseResetAt } from '../src/limits.js';
 import { AccountStore } from '../src/accounts.js';
 import { tmpDir } from './helpers.js';
 
@@ -106,4 +106,18 @@ test('share is set per account and persists', () => {
   const again = new AccountStore({ home });
   assert.equal(again.shareOf(again.get('codex', 'x')), 1);
   assert.throws(() => s.setShare('codex', 'x', 0), /share/);
+});
+
+test('detectTurnLimit reads why the turn failed, not what the member wrote', () => {
+  const wrote = 'I added a rate limit: over quota the API answers 429 Too Many Requests.';
+  // the CLI crashed after the member wrote about rate limits: not out of usage
+  assert.equal(detectTurnLimit({ ok: false, text: wrote, error: 'exited with code 1', errors: [], stderr: '' }).limited, false);
+  // timed out or stopped: never out of usage
+  assert.equal(detectTurnLimit({ ok: false, text: wrote, error: 'timeout', errors: [], stderr: 'HTTP 429' }).limited, false);
+  assert.equal(detectTurnLimit({ ok: false, text: wrote, error: 'stopped (user)', errors: [], stderr: '' }).limited, false);
+  // the failure itself says so: out of usage
+  assert.equal(detectTurnLimit({ ok: false, text: wrote, error: "You've hit your session limit · resets 3pm", errors: [], stderr: '' }).limited, true);
+  assert.equal(detectTurnLimit({ ok: false, text: '', error: 'exited with code 1', errors: ['RESOURCE_EXHAUSTED: quota exceeded'], stderr: '' }).limited, true);
+  assert.equal(detectTurnLimit({ ok: false, text: '', error: 'exited with code 1', errors: [], stderr: 'Error: 429 Too Many Requests' }).limited, true);
+  assert.equal(detectTurnLimit({ ok: true, text: wrote }).limited, false);
 });

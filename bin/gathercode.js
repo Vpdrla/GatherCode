@@ -403,12 +403,15 @@ async function main() {
     await tui.actions.engine()?.close();
     hub.close();
   });
+  // A task given on the command line waits until the terms notice is accepted.
+  const startNow = !o.resume && !!engine.task;
   tui.actions.acceptTerms = () => {
     if (!o.mock) acceptTerms();
+    if (startNow && !termsAccepted) start(engine);
   };
   if (!termsAccepted) store.dispatch({ type: 'ui/terms', text: TERMS });
   if (o.mock) store.dispatch({ type: 'ui/notice', text: 'Demo mode: running fake CLIs. The claude "work" account is rigged to run out of usage mid-task.' });
-  if (!o.resume && engine.task) start(engine);
+  if (startNow && termsAccepted) start(engine);
   else if (!o.resume) store.dispatch({ type: 'ui/notice', text: `${team.members.length} member${team.members.length === 1 ? '' : 's'} ready. Describe the task and press Enter (e.g. add a login page)` });
   await tui.done;
   process.exit(0);

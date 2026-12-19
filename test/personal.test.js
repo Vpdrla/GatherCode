@@ -201,3 +201,20 @@ test('your Antigravity hooks, MCP servers and permission rules reach agy account
   assert.equal(fs.existsSync(g('config/mcp_config.json')), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(g('antigravity-cli/settings.json'), 'utf8')), { trustedWorkspaces: ['/its/own'] }, 'what agy wrote itself stays');
 });
+
+test('on your own Claude Code login, an untrusted project still leaves your user-level MCP servers in place', async () => {
+  const home = userHome();
+  const run = async ({ untrusted, personal }) => {
+    const dir = tmpDir();
+    const ws = { dirs: { m: dir }, injectors: { m: new Injector(dir) } };
+    const prepare = makePrepareTurn({ ws, sessionDir: tmpDir(), server: { url: 'http://127.0.0.1:1', token: 't' }, rules: 'R', personal, userHome: home, userEnv: {} });
+    const acct = { tool: 'claude', name: 'mine', dir: path.join(home, '.claude'), system: true };
+    const { argOpts } = await prepare({ name: 'm', tool: getTool('claude'), untrusted }, acct);
+    return Object.keys(JSON.parse(fs.readFileSync(argOpts.mcpConfigPath, 'utf8')).mcpServers).sort();
+  };
+  // --strict-mcp-config would drop them, so they are passed in, even with personalSetup off
+  assert.deepEqual(await run({ untrusted: true, personal: null }), ['gathercode', 'mine']);
+  assert.deepEqual(await run({ untrusted: true, personal: { home, env: {} } }), ['gathercode', 'mine']);
+  // a trusted project: Claude Code loads them itself
+  assert.deepEqual(await run({ untrusted: false, personal: null }), ['gathercode']);
+});
