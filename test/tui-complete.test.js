@@ -29,7 +29,7 @@ const labels = (v, ctx = CTX) => suggest(v, ctx).items.map((x) => x.label);
 const inserts = (v, ctx = CTX) => suggest(v, ctx).items.map((x) => x.insert);
 
 test('typing / lists commands; the start of one narrows it', () => {
-  assert.equal(labels('/').length, 8, 'at most 8 at a time');
+  assert.ok(labels('/').length >= 15, 'every command is offered; the app shows a window of them');
   assert.deepEqual(inserts('/ro'), ['/role ']);
   assert.match(labels('/ro')[0], /^\/role list\|give\|show\|add\|edit\|remove$/);
   assert.deepEqual(inserts('/pl'), ['/plan'], 'a command with nothing more to type has no trailing space');
@@ -209,6 +209,40 @@ test('wrapText breaks at spaces and marks what does not fit', () => {
   assert.deepEqual(wrapText('one two three four', 9, 3), ['one two', 'three', 'four']);
   assert.deepEqual(wrapText('aaaa bbbb cccc dddd eeee', 9, 2), ['aaaa bbbb', 'cccc ddd…']);
   assert.deepEqual(wrapText('', 10, 2), []);
+  assert.deepEqual(wrapText('abcd efgh ij', 9, 3), ['abcd efgh', 'ij'], 'a word that ends exactly at the edge stays on its row');
+});
+
+test('text fitting counts terminal cells: wide characters take two', async () => {
+  const { cells, fitCells, wrapCells, wrapSegments } = await import('../src/tui/text.js');
+  assert.equal(cells('한국어'), 6);
+  assert.equal(fitCells('한국어 텍스트', 7), '한국어…');
+  assert.equal(fitCells('short', 10), 'short');
+  assert.deepEqual(wrapCells('가나 다라 마바', 5), ['가나', '다라', '마바']);
+  assert.deepEqual(wrapCells('Reading the files in src now', 12, { indent: '    ', maxRows: 2 }), ['Reading the', '    files i…']);
+  for (const row of wrapCells('x'.repeat(50), 7, { indent: '  ' })) assert.ok(cells(row) <= 7, row);
+  const rows = wrapSegments([{ text: '◐ t1 ', color: 'yellow' }, { text: 'Build the login page ', color: 'yellow' }, { text: '(cl)', color: 'red' }], 14, { indent: '  ' });
+  assert.deepEqual(rows.map((r) => r.map((s) => s.text).join('')), ['◐ t1 Build the', '  login page', '  (cl)']);
+  assert.equal(rows[2].at(-1).color, 'red', 'each piece keeps its color across rows');
+});
+
+test('gridColumns: fewest columns that keep panes tall enough, never too narrow', async () => {
+  const { gridColumns } = await import('../src/tui/components.js');
+  assert.equal(gridColumns(1, 100, 30), 1);
+  assert.equal(gridColumns(3, 66, 30), 1, 'three rows of 10 are tall enough');
+  assert.equal(gridColumns(3, 66, 20), 2, 'three rows of 6 would be too short');
+  assert.equal(gridColumns(2, 120, 40), 1, 'two tall panes stack');
+  assert.ok(gridColumns(8, 200, 20) >= 4);
+  assert.equal(gridColumns(4, 50, 20), 1, 'a pane is never under 30 columns wide');
+});
+
+test('paneHeader: name and status always fit; the tail is the fullest form that fits', async () => {
+  const { paneHeader } = await import('../src/tui/components.js');
+  const h = paneHeader({ name: 'claude-a', isLead: true, statusText: '○ idle', tail: ['Claude Code/opus @work · 12k tok', 'Claude Code @work', '@work'], width: 32 });
+  assert.equal(`${h.head}${h.status}${h.tail}`, 'claude-a ★ ○ idle  @work');
+  const wide = paneHeader({ name: 'claude-a', isLead: false, statusText: '○ idle', tail: ['Claude Code/opus @work · 12k tok', '@work'], width: 80 });
+  assert.equal(wide.tail, '  Claude Code/opus @work · 12k tok');
+  const tiny = paneHeader({ name: 'claude-a', isLead: false, statusText: '◐ working on t1,t2,t3', tail: '@work', width: 14 });
+  assert.equal(`${tiny.head}${tiny.status}${tiny.tail}`, 'claude-a ◐ wo…');
 });
 
 test('the editor: $VISUAL/$EDITOR, else Notepad on Windows, else nano then vi', async () => {
@@ -234,6 +268,15 @@ test('in the app: suggestions show as you type; Tab and Enter take them', async 
   const store = createStore(hub, { engine });
   const ui = render(html`<${App} store=${store} engine=${engine} cmdCtx=${{ root: tmpDir('gc-root-'), roleHome: tmpDir('gc-rh-') }} width=${100} height=${30} />`);
   const frame = () => stripAnsi(ui.lastFrame() ?? '');
+  await tick();
+  ui.stdin.write('/');
+  await tick();
+  assert.match(frame(), /› \/team list\|add\|set\|remove/, 'a bare / lists the commands');
+  assert.match(frame(), /… \d+ more: keep typing, or ↑↓/);
+  for (let i = 0; i < 9; i++) ui.stdin.write('\x1b[B');
+  await tick();
+  assert.doesNotMatch(frame(), /› \/team list/, 'the window follows the selection');
+  ui.stdin.write('\x15');
   await tick();
   ui.stdin.write('/ro');
   await tick();

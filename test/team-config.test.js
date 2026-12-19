@@ -83,10 +83,23 @@ test('ask permission on non-claude warns and becomes auto', () => {
 test('defaultTeam creates one member per account, each falling back to its tool\'s other accounts', () => {
   const t = defaultTeam(store());
   assert.deepEqual(t.members.map((m) => [m.name, m.tool, m.accounts, m.roles]), [
-    ['claude-work', 'claude', ['work', 'backup'], 'auto'],
-    ['claude-backup', 'claude', ['backup', 'work'], 'auto'],
-    ['agy-personal', 'agy', ['personal'], 'auto'],
+    ['claude-work', 'claude', ['work', 'backup'], ['design', 'review']],
+    ['claude-backup', 'claude', ['backup', 'work'], ['build']],
+    ['agy-personal', 'agy', ['personal'], ['testing']],
   ]);
+});
+
+test('starter roles: every member of a new team has some, all of them built in', async () => {
+  const { starterRoles, BUILTIN_ROLES } = await import('../src/roles.js');
+  assert.deepEqual(starterRoles(0, 1), ['design', 'build', 'testing']);
+  assert.deepEqual([starterRoles(0, 2), starterRoles(1, 2)], [['design', 'build', 'review'], ['build', 'testing']]);
+  for (let n = 3; n <= 12; n++) {
+    for (let i = 0; i < n; i++) {
+      const r = starterRoles(i, n);
+      assert.ok(r.length > 0 && r.every((x) => x in BUILTIN_ROLES), `${i}/${n}: ${r}`);
+    }
+  }
+  assert.deepEqual(starterRoles(20, 21), ['build']);
 });
 
 test('defaultTeam fills a team of three from fewer accounts when they can be shared', () => {
@@ -103,5 +116,5 @@ test('defaultTeam fills a team of three from fewer accounts when they can be sha
   assert.deepEqual(defaultTeam(mixed).members.map((m) => m.name), ['agy-g', 'codex-c', 'codex-c-2'], 'agy (share 1) is not doubled');
   const solo = new AccountStore({ home: tmpDir() });
   solo.add('agy', 'g');
-  assert.deepEqual(defaultTeam(solo).members.map((m) => m.name), ['agy-g']);
+  assert.deepEqual(defaultTeam(solo).members.map((m) => [m.name, m.roles]), [['agy-g', ['design', 'build', 'testing']]]);
 });

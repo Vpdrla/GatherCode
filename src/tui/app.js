@@ -9,7 +9,7 @@ import { parseInput, runCommand } from './commands.js';
 import { applyKey } from './input.js';
 
 const HINT = 'Message the lead · @name one member · / commands · Tab next member · Ctrl+G zoom';
-const MAX_SUGGEST = 6;
+const suggestRoom = (height) => (height >= 34 ? 8 : height >= 24 ? 6 : 4); // suggestion rows shown at once
 
 export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride, height: hOverride }) {
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
@@ -62,7 +62,10 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
     if (p.kind === 'error') return notice(p.text, 'warn');
     if (p.kind === 'command') {
       roleNames.current = null; // a /role command may have changed them
-      const r = runCommand(p, { ...cmdCtx, engine });
+      // the same context object every time, so a team change is still there for the next command
+      cmdCtx.engine = engine;
+      const r = runCommand(p, cmdCtx);
+      if (r.team) store.dispatch({ type: 'ui/team', members: r.team.members });
       if (r.notice) show(r.notice);
       r.later?.then((text) => text && show(text), (e) => notice(e.message, 'warn'));
       const a = r.action;
@@ -113,7 +116,7 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
       if (st.view !== 'team') return store.dispatch({ type: 'ui/view', view: 'team' });
       return set('');
     }
-    const offer = st.overlays.approval || st.overlays.question ? [] : suggest(inputRef.current, sctx).items.slice(0, MAX_SUGGEST);
+    const offer = st.overlays.approval || st.overlays.question ? [] : suggest(inputRef.current, sctx).items;
     const pickable = offer.filter((x) => x.insert != null);
     const chosen = pickable[Math.min(sel, pickable.length - 1)];
     if (key.tab && !key.shift && chosen) return set(chosen.insert);
@@ -160,19 +163,26 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
       : ov.approval
         ? html`<${ApprovalOverlay} approval=${ov.approval} board=${state.board} width=${width} height=${Math.floor(height / 2)} />`
         : null;
-  const offer = ov.approval || ov.question || ov.permission ? [] : suggest(input, sctx).items.slice(0, MAX_SUGGEST);
-  const pickable = offer.filter((x) => x.insert != null);
-  const selected = pickable.length ? offer.indexOf(pickable[Math.min(sel, pickable.length - 1)]) : -1;
-  const suggestH = offer.length;
+  const offerAll = ov.approval || ov.question || ov.permission ? [] : suggest(input, sctx).items;
+  const pickable = offerAll.filter((x) => x.insert != null);
+  const selAll = pickable.length ? offerAll.indexOf(pickable[Math.min(sel, pickable.length - 1)]) : -1;
+  // a window of the suggestions around the highlighted one, with a line saying how many more there are
+  const room = suggestRoom(height);
+  const start = offerAll.length > room ? Math.min(Math.max(0, selAll - room + 2), offerAll.length - room + 1) : 0;
+  const offer = offerAll.length > room ? offerAll.slice(start, start + room - 1) : offerAll;
+  const more = offerAll.length - offer.length;
+  const selected = selAll - start;
+  const suggestH = offer.length + (more ? 1 : 0);
   const barH = state.view === 'team' && !ov.info ? 0 : 1;
-  const chatH = Math.max(narrow ? 2 : 3, (narrow ? 3 : 5) - suggestH);
+  // the team chat is where members talk to each other: more rows on a taller terminal
+  const chatH = Math.max(2, (height >= 44 ? 10 : height >= 34 ? 8 : height >= 26 ? 6 : narrow ? 3 : 4) - suggestH);
   const overlayH = overlay ? (ov.terms && !ov.permission ? 9 : ov.approval && !ov.permission && !ov.question ? Math.min(Math.floor(height / 2), (ov.approval.plan?.tasks?.length ?? 0) + 4 + (ov.approval.gate ? 1 : 0) + (ov.approval.pr ? 1 : 0)) : 5) : 0;
   const finalH = state.final ? 4 : 0;
   const mainH = Math.max(5, height - 2 - barH - chatH - 2 - overlayH - finalH - suggestH); // header, slack, input
   const focus = state.members[state.focus];
 
   const colors = state.colors ?? {};
-  const board = (w, h) => html`<${BoardPane} board=${state.board} members=${state.members} colors=${colors} width=${w} height=${h} />`;
+  const board = (w, h) => html`<${BoardPane} board=${state.board} members=${state.members} colors=${colors} lead=${state.lead} width=${w} height=${h} />`;
   const boardHeight = (h) => Math.max(4, Math.min(state.board.stages.length + state.board.tasks.length + 4, Math.floor(h / 3)));
   let main;
   if (ov.info) main = html`<${InfoPane} text=${ov.info.text} top=${ov.info.top ?? 0} width=${width} height=${mainH} />`;
@@ -180,7 +190,7 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
   else if (state.view === 'team') {
     // every AI in its own colored pane; the board on the right when there is room, else below
     if (width >= 90) {
-      const boardW = Math.min(40, Math.max(30, Math.floor(width * 0.3)));
+      const boardW = Math.min(60, Math.max(34, Math.floor(width * 0.32)));
       main = html`<${Box}><${TeamView} state=${state} width=${width - boardW} height=${mainH} />${board(boardW, mainH)}</${Box}>`;
     } else {
       const boardH = boardHeight(mainH);
@@ -192,7 +202,7 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
       const boardH = Math.max(4, Math.min(state.board.stages.length + state.board.tasks.length + 4, Math.floor(mainH / 2)));
       main = html`<${Box} flexDirection="column">${pane(width, mainH - boardH)}${board(width, boardH)}</${Box}>`;
     } else {
-      const boardW = Math.min(48, Math.max(28, Math.floor(width * 0.36)));
+      const boardW = Math.min(64, Math.max(34, Math.floor(width * 0.38)));
       main = html`<${Box}>${pane(width - boardW, mainH)}${board(boardW, mainH)}</${Box}>`;
     }
   }
@@ -205,7 +215,7 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
     ${state.final ? html`<${FinalBanner} final=${state.final} width=${width} />` : null}
     <${ChatPane} chat=${state.chat} colors=${colors} width=${width} height=${chatH} />
     ${overlay}
-    <${SuggestBox} items=${offer} selected=${selected} width=${width} />
+    <${SuggestBox} items=${offer} selected=${selected} more=${more} width=${width} />
     <${InputLine} value=${input} hint=${hint} width=${width} />
   </${Box}>`;
 }

@@ -218,11 +218,15 @@ function resolveKeepingOurs(files) {
 }
 
 // ---- phases --------------------------------------------------------------------------------
-function plan(team, lead) {
+function plan(team, lead, tester = null) {
   const tasks = team.map((m, i) => ({ id: `t${i + 1}`, title: `Build ${m}'s part`, description: `Implement the part ${m} owns`, stage: 's2', owner: m, depends_on: [], deliverable: `${m}-t${i + 1}.md` }));
-  if (!process.env.FAKE_NO_FINAL_TASK) tasks.push({ id: `t${team.length + 1}`, title: 'Integration review', description: 'Collect every result and review it', stage: 's3', owner: lead, depends_on: tasks.map((t) => t.id), deliverable: 'review' });
-  return { rationale: 'Each member owns one part; the lead reviews the integration at the end.', stages: [{ id: 's1', name: 'Research' }, { id: 's2', name: 'Build' }, { id: 's3', name: 'Review' }], tasks };
+  // a revision that took a teammate's advice: testing becomes its own task, owned by that teammate
+  if (tester) tasks.push({ id: `t${tasks.length + 1}`, title: 'Tests for every part', description: 'Write and run the tests', stage: 's2', owner: tester, depends_on: tasks.map((t) => t.id), deliverable: 'tests' });
+  if (!process.env.FAKE_NO_FINAL_TASK) tasks.push({ id: `t${tasks.length + 1}`, title: 'Integration review', description: 'Collect every result and review it', stage: 's3', owner: lead, depends_on: tasks.map((t) => t.id), deliverable: 'review' });
+  return { stages: [{ id: 's1', name: 'Research' }, { id: 's2', name: 'Build' }, { id: 's3', name: 'Review' }], tasks };
 }
+// who objected, from a revise prompt's "Objections:" list ("- name: comments")
+const objectors = (prompt) => listed(prompt, 'Objections:').map((l) => l.split(':')[0].trim());
 
 async function main() {
   const prompt = await readPrompt();
@@ -300,14 +304,31 @@ async function main() {
     }
     case 'plan_draft':
     case 'plan_revise':
-    case 'approve_revise':
+    case 'approve_revise': {
       await E.text(phase === 'plan_draft' ? 'Drafting the plan.' : 'Revising the plan with the feedback.');
-      final = fence({ plan: plan(team, lead), ...(process.env.FAKE_SIZE === 'none' ? {} : { size: process.env.FAKE_SIZE || 'medium' }) });
+      const by = phase === 'plan_revise' ? objectors(prompt) : [];
+      const others = team.filter((m) => m !== lead);
+      const rationale =
+        phase === 'plan_draft'
+          ? `Each of you builds one part${others.length ? ` (${others.join(', ')})` : ''}; I review the integration at the end. Say if a split looks wrong.`
+          : by.length
+            ? `Took ${by.join(' and ')}'s suggestion: testing is now its own task, owned by ${by[0]}.`
+            : 'Changed the plan as asked.';
+      final = fence({ plan: plan(team, lead, by[0] ?? null), rationale, ...(process.env.FAKE_SIZE === 'none' ? {} : { size: process.env.FAKE_SIZE || 'medium' }) });
       break;
+    }
     case 'plan_review': {
       const round = Number(mark('ROUND')?.[1] ?? 1);
       await E.text('Reviewed the plan.');
-      final = fence(list('FAKE_OBJECT').includes(me) && round === 1 ? { verdict: 'object', comments: 'Please split testing into its own task.' } : { verdict: 'agree', comments: 'Looks good.' });
+      const objecting = list('FAKE_OBJECT').includes(me) && round === 1;
+      const comments = objecting
+        ? `${lead}, testing is buried inside each build task. Please split it into its own task; I can own it.`
+        : round > 1
+          ? list('FAKE_OBJECT').includes(me)
+            ? `Thanks, ${lead}: that covers what I asked. Agreed.`
+            : `Agreed, ${lead}. The separate testing task works for me.`
+          : `Fine by me, ${lead}. I'll take my part.`;
+      final = fence({ verdict: objecting ? 'object' : 'agree', comments });
       break;
     }
     case 'work': {

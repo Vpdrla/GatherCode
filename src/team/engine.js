@@ -137,6 +137,30 @@ export class TeamEngine {
     return this.team?.members ?? [];
   }
 
+  // Team changes made in the UI (/team set, /role give…). Before the run starts all of it applies.
+  // During a run, roles, model, effort, permission and accounts apply from each member's next turn;
+  // added, removed or re-tooled members wait for the next run. → the names that wait
+  applyTeam(next) {
+    this.rawTeam = next;
+    if (!this.team) return [];
+    const live = new Map((next.members ?? []).map((s) => [s.name, s]));
+    const later = [...live.values()].filter((s) => this.members.get(s.name)?.spec.tool !== s.tool).map((s) => s.name);
+    for (const s of this.team.members) if (!live.has(s.name)) later.push(s.name);
+    const keep = ['roles', 'model', 'effort', 'permission', 'accounts'];
+    this.team = {
+      ...this.team,
+      members: this.team.members.map((s) => {
+        const n = live.get(s.name);
+        return n && n.tool === s.tool ? { ...s, ...Object.fromEntries(keep.filter((k) => k in n).map((k) => [k, n[k]])) } : s;
+      }),
+    };
+    for (const s of this.team.members) {
+      const m = this.members.get(s.name);
+      if (m) m.spec = s;
+    }
+    return later;
+  }
+
   memberStatus(name) {
     if (this.failed.has(name)) return 'failed';
     if (this.pausedMembers.has(name)) return 'paused';
@@ -457,12 +481,10 @@ export class TeamEngine {
     return `\n## Solutions\n\nEvery member solved the request on its own; ${win}'s solution was kept${this.winner?.why ? ` (${this.winner.why})` : ''}. The others stay on their branches.\n\n| Member | Tool | Branch | Task | Summary |\n| --- | --- | --- | --- | --- |\n${rows.join('\n')}\n`;
   }
 
-  // Should teammates review the draft? full: always. quick: never. auto: only for a large job.
-  #wantsReview(plan, size) {
-    if (this.usableNames().length < 2) return false;
-    if (this.team.planning === 'full') return true;
-    if (this.team.planning === 'quick') return false;
-    return size ? size === 'large' : plan.tasks.length >= 4;
+  // Should teammates review the draft and talk it over with the lead? Whenever there are teammates,
+  // except with planning "quick".
+  #wantsReview() {
+    return this.usableNames().length >= 2 && this.team.planning !== 'quick';
   }
 
   // Next lead when the current one is gone: first usable member in team order.
@@ -514,12 +536,12 @@ export class TeamEngine {
     }
   }
 
-  async #review(name, plan, round) {
+  async #review(name, plan, round, earlier = null) {
     const m = this.members.get(name);
     const team = this.usableNames();
     const r = await this.runTurn(
       m,
-      P.planReviewPrompt({ task: this.task, me: m.spec, team, lead: this.state.lead, planText: planToText(plan), planJson: JSON.stringify({ stages: plan.stages, tasks: plan.tasks }, null, 2), round, language: this.language, roles: this.roles }),
+      P.planReviewPrompt({ task: this.task, me: m.spec, team, lead: this.state.lead, planText: planToText(plan), planJson: JSON.stringify({ stages: plan.stages, tasks: plan.tasks }, null, 2), round, language: this.language, roles: this.roles, earlier }),
       { label: 'plan_review' },
     );
     if (!r.ok) {
@@ -529,7 +551,7 @@ export class TeamEngine {
     const o = extractJson(r.text) ?? {};
     const verdict = o.verdict === 'object' ? 'object' : 'agree';
     const comments = String(o.comments ?? (o.verdict ? '' : clip(r.text, 600)));
-    this.#emit({ type: 'plan', by: name, round, verdict, plan: null, comments });
+    this.#emit({ type: 'plan', by: name, round, verdict, plan: null, comments, to: this.state.lead });
     return { member: name, verdict, comments };
   }
 
@@ -542,10 +564,11 @@ export class TeamEngine {
     );
     this.#emit({ type: 'plan', by: this.state.lead, round, verdict: 'draft', plan, comments: rationale, size });
     let dissent = [];
+    let earlier = null; // what the reviewers and the lead said in the round before
     for (;;) {
-      if (!this.#wantsReview(plan, size)) break;
+      if (!this.#wantsReview()) break;
       const reviewers = team().filter((n) => n !== this.state.lead);
-      const reviews = (await Promise.all(reviewers.map((n) => this.#review(n, plan, round)))).filter(Boolean);
+      const reviews = (await Promise.all(reviewers.map((n) => this.#review(n, plan, round, earlier)))).filter(Boolean);
       if (this.stopped) throw new Error('stopped');
       const objections = reviews.filter((r) => r.verdict === 'object');
       if (!objections.length) break;
@@ -556,8 +579,9 @@ export class TeamEngine {
       round++;
       const planJson = JSON.stringify({ stages: plan.stages, tasks: plan.tasks }, null, 2);
       ({ plan, rationale } = await this.#leadPlanTurn('plan_revise', round, (lead) =>
-        P.planRevisePrompt({ task: this.task, me: this.members.get(lead).spec, team: team(), planJson, objections, round, language: this.language, userNotes: this.userNotes }),
+        P.planRevisePrompt({ task: this.task, me: this.members.get(lead).spec, team: team(), planJson, objections, agreed: reviews.filter((r) => r.verdict === 'agree'), round, language: this.language, userNotes: this.userNotes }),
       ));
+      earlier = { rationale, reviews };
       this.#emit({ type: 'plan', by: this.state.lead, round, verdict: 'revised', plan, comments: rationale });
     }
     this.board.setPlan(plan, { by: this.state.lead, final: true });

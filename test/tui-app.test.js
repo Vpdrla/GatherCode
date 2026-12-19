@@ -16,7 +16,7 @@ const TEAM = { lead: 'auto', members: [
 ] };
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
-function setup({ width = 100, height = 32, actions = {} } = {}) {
+function setup({ width = 100, height = 32, actions = {}, cmdCtx } = {}) {
   const hub = new MemoryHub();
   const calls = [];
   const engine = {
@@ -29,9 +29,10 @@ function setup({ width = 100, height = 32, actions = {} } = {}) {
     approve: (fb) => calls.push(['approve', fb]),
     answer: (id, t) => calls.push(['answer', id, t]),
     stop: (n) => calls.push(['stop', n]),
+    applyTeam: (t) => calls.push(['applyTeam', t]),
   };
   const store = createStore(hub, { engine });
-  const ui = render(html`<${App} store=${store} engine=${engine} actions=${actions} width=${width} height=${height} />`);
+  const ui = render(html`<${App} store=${store} engine=${engine} actions=${actions} cmdCtx=${cmdCtx} width=${width} height=${height} />`);
   return { hub, store, engine, calls, ui };
 }
 
@@ -50,7 +51,7 @@ test('applyKey edits the input line', () => {
 });
 
 test('panes show each member\'s status, tool and account', async () => {
-  const { hub, ui } = setup();
+  const { hub, ui } = setup({ width: 140 });
   hub.emit({ type: 'lead', member: 'cl', reason: 'votes' });
   hub.emit({ type: 'turn_start', member: 'cl', turn: 1, label: 'work' });
   hub.emit({ type: 'text', member: 'cl', text: 'Building the login form' });
@@ -62,13 +63,24 @@ test('panes show each member\'s status, tool and account', async () => {
   assert.match(f, /cl ★ ◐ working on tasks/);
   assert.match(f, /ag ○ idle\s+Antigravity\/pro/);
   assert.match(f, /cx ⏸ out of usage until \d\d:\d\d/);
-  assert.doesNotMatch(f, /\[design,review\]/, 'roles are in /team list, not on every screen');
+  assert.doesNotMatch(f, /design, review ·/, 'the small panes leave roles out');
   assert.match(f, /Building the login form/);
   assert.match(f, /◐ t1 Design the API \(cl\)/);
   assert.match(f, /personal → spare/);
-  ui.stdin.write('\x07'); // one member large: the full header
+  ui.stdin.write('\x07'); // one member large: the full header, roles included
   await tick();
-  assert.match(frame(ui), /Claude Code\/opus @main/);
+  assert.match(frame(ui), /design, review · Claude Code\/opus @main/);
+  ui.unmount();
+});
+
+test('a narrow pane keeps its header on one line: the tool goes before the account does', async () => {
+  const { hub, ui } = setup({ width: 100 });
+  hub.emit({ type: 'account_switched', member: 'ag', from: 'personal', to: 'spare', carried: 'summary' });
+  await tick();
+  const f = frame(ui);
+  assert.match(f, /ag ○ idle\s+@spare/);
+  assert.match(f, /cx ○ idle\s+Codex @team/, 'a short tool name still fits');
+  assert.doesNotMatch(f, /idle….*│/, 'nothing cut with …');
   ui.unmount();
 });
 
@@ -118,6 +130,44 @@ test('slash command output and Tab focus', async () => {
   ui.stdin.write('\t');
   await tick();
   assert.equal(store.getState().focus, 'ag');
+  ui.unmount();
+});
+
+test('roles changed in the UI stick, reach the engine and show on screen', async () => {
+  const { AccountStore } = await import('../src/accounts.js');
+  const { tmpDir } = await import('./helpers.js');
+  const accounts = new AccountStore({ home: tmpDir() });
+  for (const [t, n] of [['claude', 'main'], ['claude', 'backup'], ['agy', 'personal'], ['codex', 'team']]) accounts.add(t, n);
+  const saved = [];
+  const cmdCtx = { accounts, team: structuredClone(TEAM), saveTeam: (t) => saved.push(t), root: tmpDir() };
+  const { ui, store, calls } = setup({ width: 160, height: 40, cmdCtx });
+  await tick();
+  const type = async (line) => {
+    ui.stdin.write(line);
+    await tick();
+    ui.stdin.write('\r');
+    await tick();
+    ui.stdin.write('\x1b');
+    await tick();
+  };
+  await type('/role give ag frontend');
+  await type('/role give cx testing,security');
+  assert.deepEqual(cmdCtx.team.members.map((m) => m.roles), [['design', 'review'], ['frontend'], ['testing', 'security']], 'the second change starts from the first');
+  assert.deepEqual(saved.at(-1).members.find((m) => m.name === 'ag').roles, ['frontend']);
+  assert.deepEqual(calls.filter((c) => c[0] === 'applyTeam').at(-1)[1].members.find((m) => m.name === 'cx').roles, ['testing', 'security']);
+  assert.deepEqual(store.getState().members.ag.roles, ['frontend']);
+  assert.deepEqual(store.getState().members.cx.roles, ['testing', 'security']);
+  ui.unmount();
+});
+
+test('before a plan, the board lists the team and what each member does', async () => {
+  const { ui } = setup({ width: 160, height: 40 });
+  await tick();
+  const f = frame(ui);
+  assert.match(f, /Team/);
+  assert.match(f, /cl ★ Claude Code: design, review/);
+  assert.match(f, /ag Antigravity: auto \(the lead decides\)/);
+  assert.match(f, /\/role give <member> <roles> to change/);
   ui.unmount();
 });
 
@@ -187,13 +237,13 @@ test('renders at 60 columns', async () => {
 });
 
 test('team view shows every member in its own pane, grouped by tool', async () => {
-  const { ui } = setup({ width: 100 });
+  const { ui } = setup({ width: 140 });
   await tick();
   const f = frame(ui);
   for (const h of ['cl ★ ○ idle\\s+Claude Code', 'ag ○ idle\\s+Antigravity', 'cx ○ idle\\s+Codex']) assert.match(f, new RegExp(h));
   assert.match(f, /Board/, 'board stays visible on the right');
   assert.ok(f.indexOf('cl ★') < f.indexOf('ag ○') && f.indexOf('ag ○') < f.indexOf('cx ○'));
-  for (const line of f.split('\n')) assert.ok(stringWidth(line) <= 100, `line too wide: ${line}`);
+  for (const line of f.split('\n')) assert.ok(stringWidth(line) <= 140, `line too wide: ${line}`);
   ui.unmount();
 });
 
@@ -277,16 +327,21 @@ test('Esc on the terms notice quits without accepting it', async () => {
   ui.unmount();
 });
 
-test('long JSON answers are collapsed in the member pane', async () => {
+test('JSON answers are left out of the small panes and collapsed when one member is large', async () => {
   const { hub, ui } = setup();
   const json = JSON.stringify({ plan: { tasks: Array.from({ length: 6 }, (_, i) => ({ id: `t${i}`, title: `Task${i}` })) } }, null, 2);
   hub.emit({ type: 'text', member: 'cl', text: `Here is the plan.\n\`\`\`json\n${json}\n\`\`\`\nThe end.` });
+  hub.emit({ type: 'text', member: 'cl', text: `\`\`\`json\n{"verdict": "agree"}\n\`\`\`` });
   await tick();
-  const f = frame(ui);
+  let f = frame(ui);
   assert.match(f, /Here is the plan/);
+  assert.match(f, /The end\./);
+  assert.doesNotMatch(f, /"title"|JSON|verdict/);
+  ui.stdin.write('\x07');
+  await tick();
+  f = frame(ui);
   assert.match(f, /⟨JSON, \d+ lines⟩/);
   assert.doesNotMatch(f, /"title": "Task3"/);
-  assert.match(f, /The end\./);
   ui.unmount();
 });
 

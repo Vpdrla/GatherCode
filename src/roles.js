@@ -22,7 +22,20 @@ export const BUILTIN_ROLES = Object.freeze({
   docs: { description: 'Writes what people need to use and maintain the change', instructions: 'Update the README, usage notes and comments that the change makes wrong or incomplete. Write for someone new to the project; show commands and examples that actually work.' },
   research: { description: 'Finds out before the team decides: libraries, APIs, existing code', instructions: 'Before the team commits to an approach, look at the existing code and the options (libraries, APIs, earlier decisions). Report what you found, with sources, and recommend one option with its trade-offs.' },
   security: { description: 'Looks for ways the change could be abused or leak data', instructions: 'Check input handling, authentication and authorization, secrets, injection, and what gets logged or sent elsewhere. Report each problem with how it could be exploited and the fix.' },
+  frontend: { description: 'Builds what users see and touch: screens, components, styling', instructions: 'Build the user-facing part: layout, components, states (loading, empty, error) and keyboard and screen-reader access. Match the existing look, and check it in the running app, not only in code.' },
+  backend: { description: 'Builds the server side: APIs, data, storage, background jobs', instructions: 'Build the server side: endpoints, data models, storage and jobs. Validate input at the boundary, handle failures explicitly, and keep the API the team agreed on (record_decision when you change it).' },
+  devops: { description: 'Keeps it building and running: CI, packaging, config, deploys', instructions: 'Make the change build, test and run the same way everywhere: scripts, CI, dependencies, configuration and packaging. Never put secrets in files; say which settings the user must provide.' },
 });
+
+// Starter roles for a new team, in member order: the first member (who leads unless you choose
+// otherwise) shapes and checks the work, the others build and test it. Change them any time with
+// /role give <member> <roles> or "roles" in team.json; "auto" lets the lead decide.
+const STARTER = [['design', 'review'], ['build'], ['testing'], ['research', 'docs'], ['security', 'review'], ['frontend'], ['backend'], ['devops']];
+export function starterRoles(index, teamSize) {
+  if (teamSize <= 1) return ['design', 'build', 'testing'];
+  if (teamSize === 2) return index === 0 ? ['design', 'build', 'review'] : ['build', 'testing'];
+  return [...(STARTER[index] ?? ['build'])];
+}
 
 const roleDir = ({ root, home = gathercodeHome(), global = false }) => (global ? path.join(home, 'roles') : path.join(root, '.gathercode', 'roles'));
 

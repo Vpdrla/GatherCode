@@ -46,7 +46,7 @@ const ALIASES = { '?': 'help', exit: 'quit', roles: 'role', accounts: 'account',
 export const findCommand = (name) => COMMANDS.find((c) => c.name === (ALIASES[name] ?? name));
 
 const placeholders = (args = '') => args.match(/<[^>]+>|\[[^\]]+\]|\S+/g) ?? [];
-const MAX = 8;
+const MAX = 60; // the UI shows a window of them
 
 // → { items: [{ label, hint, insert }] }. insert is the whole new input line, or null for a usage hint.
 export function suggest(value, ctx = {}) {

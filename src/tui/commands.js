@@ -51,8 +51,10 @@ function teamOp(ctx, mutate, okText) {
   next.members = next.members.map(normalizeMember);
   ctx.team = next;
   ctx.saveTeam?.(next);
+  const later = ctx.engine?.applyTeam?.(next) ?? [];
   const running = ctx.engine && ['running', 'kickoff', 'planning', 'awaiting_approval', 'paused'].includes(ctx.engine.state?.phase);
-  return { notice: `${okText}${v.warnings.length ? `\n${v.warnings.join('\n')}` : ''}${running ? '\n(Running work picks this up from its next turn.)' : ''}` };
+  const when = !running ? '' : later.length ? `\n(${later.join(', ')}: from the next run. Other changes apply from each member's next turn.)` : "\n(Applies from each member's next turn.)";
+  return { notice: `${okText}${v.warnings.length ? `\n${v.warnings.join('\n')}` : ''}${when}`, team: next };
 }
 
 function team(cmd, ctx) {

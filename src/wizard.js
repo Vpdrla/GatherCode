@@ -96,7 +96,7 @@ export async function runWizard({ accounts, toolCfgs = {}, workspace, ask, login
     file = saveTeam(workspace, defaultTeam(accounts));
     log(`Wrote ${file}`);
   } else {
-    log('No team file: GatherCode builds the team from your accounts (at least three members, roles "auto"). Change that any time with /team.');
+    log('No team file: GatherCode builds the team from your accounts (at least three members, each with starter roles). Change that any time with /team and /role give.');
   }
 
   log('\nAll set. Check everything with: gathercode doctor');

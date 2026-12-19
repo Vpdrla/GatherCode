@@ -135,8 +135,11 @@ work, which are out of usage and which fail (for example because the sign-in exp
 
 ### Team
 
-If there's no team file, each registered account becomes a member with the role `auto`, and it falls back to the
-other accounts of the same tool. If you have fewer than three accounts, members share them so you still end up with
+If there's no team file, each registered account becomes a member, and it falls back to the other accounts of the
+same tool. Members start with roles in the order they're listed: `design, review` for the first (who leads unless
+you choose otherwise), then `build`, `testing`, `research, docs`, `security, review`, `frontend`, `backend` and
+`devops`, then `build` again. A team of one gets `design, build, testing`, and a team of two splits them. Change them
+any time with `/role give <member> <roles>`, or `"auto"` to let the lead decide. If you have fewer than three accounts, members share them so you still end up with
 three, which means a single subscription is enough for a team. (Antigravity accounts can't be shared, so a lone agy
 account gives you one member.) To set up the team yourself:
 
@@ -168,7 +171,7 @@ gathercode team         # shows the team and checks it
 | `accounts` | Accounts of the same tool, used in order. When one runs out, the next one takes over |
 | `permission` | `auto` (default): edits are allowed and the tool judges risky actions. Claude Code uses its own auto mode when the CLI and the account support it, and otherwise allows edits plus a fixed list of tools. `ask` (Claude Code only): you confirm every request in the GatherCode UI. `yolo`: everything is allowed |
 | `lead` | A member name, or `auto`. With `auto`, the first member leads, except with `planning: "full"`, where the members vote (a tie goes to whoever is listed first) |
-| `planning` | `auto` (default): the lead drafts right away and teammates review only a large plan · `quick`: no review (also `--quick`) · `full`: every member weighs in, votes a lead and reviews the plan (also `--full`) |
+| `planning` | `auto` (default): the lead drafts right away and the teammates talk the plan over with it · `quick`: no review (also `--quick`) · `full`: every member also weighs in on the request first and votes a lead (also `--full`) |
 | `approvePlan` | Ask for your approval of the agreed plan before running it |
 | `gate` | A command such as `"npm test"` that runs in the owner's folder whenever a task is marked done. If it fails, the task goes back to its owner along with the end of the output. After three tries the task is marked blocked. Default `null` (no gate). `gateTimeoutMin` sets the time limit for one run (default 10) |
 | `pr` | `true`: when the run ends, push the integration branch to `origin` and open a pull request with the GitHub CLI (`gh`), listing every task and the report. `"draft"`: the same, as a draft. `false` (default): nothing leaves your machine |
@@ -179,8 +182,8 @@ You can also edit the team in the UI with `/team add|set|remove|list`.
 
 ### Roles
 
-A role describes what a member should do. Seven are built in (`design`, `build`, `testing`, `review`, `docs`,
-`research`, `security`). You can add your own, or override a built-in one, with a Markdown file:
+A role describes what a member should do. Ten are built in (`design`, `build`, `testing`, `review`, `docs`,
+`research`, `security`, `frontend`, `backend`, `devops`). You can add your own, or override a built-in one, with a Markdown file:
 
 ```bash
 gathercode role add qa "Breaks things on purpose"           # .gathercode/roles/qa.md, for this project
@@ -203,7 +206,10 @@ own, and yours beats the built-in one.
 
 In the UI, `/role give <member> design,review` sets a member's roles, `/role add <name> <what it does>` makes a new
 one, and `/role edit <name>` opens it in your editor (`$VISUAL` or `$EDITOR`, Notepad on Windows, otherwise nano).
-Editing a built-in role copies it into the project first. Changes take effect on each member's next turn.
+Editing a built-in role copies it into the project first. Role, model, effort, permission and account changes made
+in the UI take effect on each member's next turn; a member you add or remove joins or leaves at the next run. Before
+a plan exists, the board lists the team with each member's roles, and a zoomed-in pane (`Ctrl+G`) shows them in its
+top line.
 `gathercode doctor` points out roles in `team.json` that don't have a description yet.
 
 ## How a run goes
@@ -219,9 +225,11 @@ A run usually goes like this, though the steps can overlap:
    first reads the request and replies with how it understands it, how it would approach it, which roles it wants
    and who it votes for as lead. The votes decide.
 2. Planning. The lead drafts stages, tasks, owners, dependencies and reviewers, and rates the job as small, medium
-   or large. A small job stays as one task plus a reviewer. For a large job (or always, with `full`), the others
-   agree or object. The lead revises for up to three rounds, and you're shown any disagreement that's left.
-   `--quick` skips this review.
+   or large. A small job stays as one task plus a reviewer. Then the team talks it over in the chat: the lead tells
+   the team why it split the work that way, each teammate answers the lead (agrees or objects, which part it takes,
+   what it needs from whom), and the lead revises, saying whose suggestions it took. Teammates see what was said in
+   the round before. This goes for up to three rounds, and you're shown any disagreement that's left. `--quick`
+   skips the talk.
 3. Approval. Press Enter to approve, or type your changes and press Enter to send them to the lead.
 4. Doing the work. Each task goes to its owner as soon as its dependencies are done, and if it depends on a
    teammate's work, that branch is merged in first. Only members with new work, messages or review requests are
@@ -250,8 +258,13 @@ A run usually goes like this, though the steps can overlap:
 - A member's color is used for its pane border, its name in the team chat and its tasks on the board, so it's easy
   to tell who's doing what.
 - The selected member has a double border, and a member that failed has a red one.
-- The board is on the right in wide terminals and at the bottom in narrow ones. If there are too many members to
-  fit, you see the panes around the selected one, and Tab brings the others into view.
+- Long lines wrap inside their pane instead of being cut off, and wide characters (Korean, Chinese, emoji) are
+  measured as two columns. Panes are laid out in as few columns as keep each one tall enough to follow.
+- The board is on the right in wide terminals and at the bottom in narrow ones. Task titles wrap under themselves.
+  If there are too many members to fit, you see the panes around the selected one, and Tab brings the others into
+  view.
+- The team chat shows the planning talk as a conversation (`codex-1 → claude-a: objects: …`), along with messages
+  between members and from you.
 
 ### Keys and commands
 
@@ -264,7 +277,7 @@ A run usually goes like this, though the steps can overlap:
 | `Alt+1`…`Alt+9` | Select a member by its position |
 | `PgUp` / `PgDn` / `End` | Scroll the output |
 | `Esc` | Close a window · deny in the permission window |
-| `/` | Shows the commands; as you type, what can follow (subcommands, member, role, tool and account names) |
+| `/` | Shows the commands (`↑` `↓` scroll through all of them); as you type, what can follow (subcommands, member, role, tool and account names) |
 | `Tab` / `Enter` on a suggestion | Take it (`↑` `↓` pick another) |
 | `↑` `↓` | Input history, or scroll long output such as `/help` and `/doctor` |
 

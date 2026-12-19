@@ -139,6 +139,29 @@ test('reduce plan, approval, tasks, questions, messages and phase', () => {
   assert.equal(s.final.branch, 'gathercode/x/integration');
 });
 
+test('the planning talk shows in the chat as who → whom', async () => {
+  const { chatLine } = await import('../src/tui/components.js');
+  const plan = { stages: [], tasks: [{ id: 't1', title: 'API', owner: 'cl', status: 'pending', depends_on: [] }, { id: 't2', title: 'Tests', owner: 'ag', status: 'pending', depends_on: [] }] };
+  const s = run([
+    { type: 'lead', member: 'cl' },
+    { type: 'kickoff', member: 'ag', data: { understanding: 'A REST API.', approach: 'Tests first' } },
+    { type: 'plan', by: 'cl', round: 1, verdict: 'draft', plan, comments: 'ag, you take the tests.', size: 'medium' },
+    { type: 'plan', by: 'ag', round: 1, verdict: 'object', comments: 'cl, split the docs out.', to: 'cl' },
+    { type: 'plan', by: 'cl', round: 2, verdict: 'revised', plan, comments: "Took ag's suggestion." },
+    { type: 'plan', by: 'ag', round: 2, verdict: 'agree', comments: 'Agreed.', to: 'cl' },
+    { type: 'plan', by: 'cl', round: 'user', verdict: 'revised', plan, comments: 'Done.' },
+  ]);
+  const lines = s.chat.filter((c) => c.kind === 'plan' || c.kind === 'kickoff').map(chatLine);
+  assert.deepEqual(lines, [
+    'ag → team: A REST API. Approach: Tests first',
+    'cl → team: Plan draft · medium job, 2 tasks: ag, you take the tests.',
+    'ag → cl: objects: cl, split the docs out.',
+    "cl → team: Revised plan (round 2) · 2 tasks: Took ag's suggestion.",
+    'ag → cl: agrees: Agreed.',
+    'cl → team: Revised plan (your changes) · 2 tasks: Done.',
+  ]);
+});
+
 test('ui actions: focus cycle, view, notices', () => {
   let s = s0();
   s = reduce(s, { type: 'ui/focusNext', dir: 1 });

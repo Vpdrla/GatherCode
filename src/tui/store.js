@@ -113,6 +113,15 @@ export function reduce(state, e) {
   const who = e.member;
   switch (e.type) {
     // UI actions
+    case 'ui/team': {
+      // a team change from the UI: members on screen take their new roles, model and accounts
+      const members = { ...state.members };
+      for (const s of e.members ?? []) {
+        const cur = members[s.name];
+        if (cur && cur.tool === s.tool) members[s.name] = { ...cur, roles: s.roles ?? 'auto', model: s.model ?? '', accounts: s.accounts ?? cur.accounts };
+      }
+      return { ...state, members };
+    }
     case 'ui/focus':
       return state.members[e.name] ? { ...state, focus: e.name, view: state.view === 'plan' ? 'team' : state.view } : state;
     case 'ui/focusNext': {
@@ -156,12 +165,21 @@ export function reduce(state, e) {
       return notice(state, e.text, 'warn');
     case 'error':
       return notice({ ...state, error: e.text }, e.text, 'error');
-    case 'kickoff':
-      return chat(state, { kind: 'kickoff', from: who, text: clip(e.data?.understanding || e.data?.approach || '', 300) });
+    case 'kickoff': {
+      const d = e.data ?? {};
+      const said = [d.understanding, d.approach && `Approach: ${d.approach}`].filter(Boolean).join(' ');
+      return chat(state, { kind: 'kickoff', from: who, to: 'team', text: clip(said, 400) });
+    }
     case 'plan': {
+      // the planning talk: the lead's draft and revisions to the team, each teammate's answer to the lead
       const s = e.plan ? setBoardPlan(state, e.plan) : state;
-      const what = { draft: 'Plan draft', revised: 'Revised plan', agree: 'Agree', object: 'Object' }[e.verdict] ?? e.verdict;
-      return chat(s, { kind: 'plan', from: e.by, text: `${what}${e.size ? ` · ${e.size} job` : ''}${e.round && e.round !== 'user' ? ` (round ${e.round})` : ''}${e.comments ? `: ${clip(e.comments, 300)}` : ''}`, verdict: e.verdict });
+      const n = e.plan?.tasks?.length;
+      if (e.verdict === 'agree' || e.verdict === 'object') {
+        return chat(s, { kind: 'plan', from: e.by, to: e.to ?? state.lead ?? 'lead', text: `${e.verdict === 'object' ? 'objects' : 'agrees'}${e.comments ? `: ${clip(e.comments, 400)}` : ''}`, verdict: e.verdict });
+      }
+      const what = e.verdict === 'draft' ? 'Plan draft' : e.round === 'user' ? 'Revised plan (your changes)' : `Revised plan (round ${e.round})`;
+      const facts = [e.size && `${e.size} job`, n && `${n} task${n === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+      return chat(s, { kind: 'plan', from: e.by, to: 'team', text: `${what}${facts ? ` · ${facts}` : ''}${e.comments ? `: ${clip(e.comments, 400)}` : ''}`, verdict: e.verdict });
     }
     case 'plan_final':
       return setBoardPlan(state, e.plan, { dissent: e.dissent ?? [], final: true });

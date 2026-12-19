@@ -32,3 +32,18 @@ test('normalizePlan breaks dependency cycle with warning and rejects empty', () 
   assert.equal(normalizePlan({ tasks: [] }, M), null);
   assert.equal(normalizePlan(null, M), null);
 });
+
+test('round 2 reviewers see what was said, and the lead is asked to answer by name', async () => {
+  const P = await import('../src/team/prompts.js');
+  const me = { name: 'gem-1', tool: 'agy', roles: 'auto' };
+  const first = P.planReviewPrompt({ task: 'x', me, team: M, lead: 'claude-a', planText: 't1', planJson: '{}', round: 1, language: 'en' });
+  assert.doesNotMatch(first, /last round/);
+  const earlier = { rationale: 'Took codex-1 advice.', reviews: [{ member: 'codex-1', verdict: 'object', comments: 'Split testing out.' }, { member: 'gem-1', verdict: 'agree', comments: 'Fine.' }] };
+  const second = P.planReviewPrompt({ task: 'x', me, team: M, lead: 'claude-a', planText: 't1', planJson: '{}', round: 2, language: 'en', earlier });
+  assert.match(second, /codex-1 \(objected\): Split testing out\./);
+  assert.match(second, /claude-a \(lead\), revising: Took codex-1 advice\./);
+  const revise = P.planRevisePrompt({ task: 'x', me: { name: 'claude-a', tool: 'claude' }, team: M, planJson: '{}', objections: [{ member: 'codex-1', comments: 'Split testing out.' }], agreed: [{ member: 'gem-1', comments: 'Fine.' }], round: 2, language: 'en' });
+  assert.match(revise, /Objections:\n- codex-1: Split testing out\./);
+  assert.match(revise, /Agreed, with these comments:\n- gem-1: Fine\./);
+  assert.match(revise, /at whose suggestion \(by name\)/);
+});

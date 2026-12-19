@@ -130,16 +130,16 @@ function mockSetup() {
     lead: 'auto',
     members: [
       { name: 'claude-a', tool: 'claude', model: 'opus', roles: ['design', 'review'], accounts: ['work', 'personal'] },
-      { name: 'gem-1', tool: 'agy', model: 'pro', roles: 'auto', accounts: ['personal'] },
+      { name: 'gem-1', tool: 'agy', model: 'pro', roles: ['build'], accounts: ['personal'] },
       { name: 'codex-1', tool: 'codex', roles: ['testing'], accounts: ['personal'] },
-      { name: 'open-1', tool: 'opencode', roles: 'auto', accounts: ['free'] },
+      { name: 'open-1', tool: 'opencode', roles: ['research', 'docs'], accounts: ['free'] },
     ],
   });
   return {
     accounts,
     team,
     tools: { claude: fake('claude'), agy: fake('agy'), codex: fake('codex'), opencode: fake('opencode') },
-    extraEnv: { FAKE_DELAY: process.env.FAKE_DELAY ?? '60', FAKE_LIMIT_ACCOUNT: 'work', FAKE_LIMIT_PHASE: 'work', FAKE_PROPOSE: 'codex-1', FAKE_VOTE: '*=claude-a', FAKE_SIZE: 'large' },
+    extraEnv: { FAKE_DELAY: process.env.FAKE_DELAY ?? '60', FAKE_LIMIT_ACCOUNT: 'work', FAKE_LIMIT_PHASE: 'work', FAKE_PROPOSE: 'codex-1', FAKE_VOTE: '*=claude-a', FAKE_SIZE: 'large', FAKE_OBJECT: 'codex-1' },
   };
 }
 
