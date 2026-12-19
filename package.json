@@ -1,0 +1,53 @@
+{
+  "name": "gathercode",
+  "version": "0.1.0",
+  "description": "Run a team of AI coding CLIs (Claude Code, Antigravity, Codex, OpenCode) on one task, across many accounts, from one terminal UI",
+  "keywords": [
+    "ai",
+    "agents",
+    "multi-agent",
+    "claude-code",
+    "codex",
+    "opencode",
+    "antigravity",
+    "cli",
+    "tui",
+    "terminal",
+    "coding-assistant"
+  ],
+  "homepage": "https://github.com/Vpdrla/GatherCode#readme",
+  "bugs": {
+    "url": "https://github.com/Vpdrla/GatherCode/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Vpdrla/GatherCode.git"
+  },
+  "license": "MIT",
+  "author": "GatherCode contributors",
+  "type": "module",
+  "bin": {
+    "gathercode": "bin/gathercode.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "start": "node bin/gathercode.js",
+    "demo": "node bin/gathercode.js --mock",
+    "test": "node --test --test-concurrency=1 --test-timeout=120000 \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "htm": "^3.1.1",
+    "ink": "^8.0.0",
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "ink-testing-library": "^4.0.0"
+  }
+}

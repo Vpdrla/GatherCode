@@ -1,0 +1,51 @@
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please run `gathercode doctor` first; it often names the problem.
+        **Do not paste anything from your account folders** (`~/.gathercode/accounts/`): they hold login data.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The command you ran, your team setup (team.json without account names if you prefer) and the task.
+      placeholder: |
+        1. gathercode --mock "..."
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `gathercode doctor`
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: GatherCode version
+      placeholder: gathercode --version
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS, terminal and Node.js version
+      placeholder: macOS 15, iTerm2, Node 22.12
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: From `.gathercode/sessions/<session>/events.jsonl` if useful. Remove anything private.
+      render: text

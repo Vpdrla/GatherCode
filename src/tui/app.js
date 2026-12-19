@@ -1,0 +1,166 @@
+// The GatherCode screen: header, team bar, focused member | board, team chat, input + overlays.
+import { useState, useSyncExternalStore, useRef } from 'react';
+import { Box, useInput, useWindowSize, render } from 'ink';
+import { html, Header, TeamBar, MemberPane, BoardPane, ChatPane, InputLine, PermissionOverlay, ApprovalOverlay, QuestionOverlay, TermsOverlay, InfoPane, FinalBanner, TeamView } from './components.js';
+import { parseInput, runCommand } from './commands.js';
+import { applyKey } from './input.js';
+
+const HINT = 'Message the lead · @name for one member · /help · Tab select member · Ctrl+G zoom';
+
+export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride, height: hOverride }) {
+  const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+  const win = useWindowSize();
+  const width = Math.max(30, (wOverride ?? win?.columns ?? 100) - 1);
+  const height = Math.max(16, hOverride ?? win?.rows ?? 30);
+  const [input, setInput] = useState('');
+  const inputRef = useRef('');
+  const history = useRef({ list: [], i: -1 });
+  const set = (v) => {
+    inputRef.current = v;
+    setInput(v);
+  };
+  const notice = (text, level = 'info') => store.dispatch({ type: 'ui/notice', text, level });
+
+  const submit = (text) => {
+    const ov = store.getState().overlays;
+    if (ov.approval) return engine?.approve(text.trim());
+    if (ov.question) {
+      if (!text.trim()) return;
+      engine?.answer(ov.question.id, text.trim());
+      return store.dispatch({ type: 'ui/closeOverlay', which: 'question' });
+    }
+    const p = parseInput(text, store.getState().order);
+    if (p.kind === 'empty') return;
+    if (text.trim()) history.current = { list: [...history.current.list, text].slice(-50), i: -1 };
+    if (p.kind === 'error') return notice(p.text, 'warn');
+    if (p.kind === 'command') {
+      const r = runCommand(p, { ...cmdCtx, engine });
+      if (r.notice) r.notice.includes('\n') ? store.dispatch({ type: 'ui/info', text: r.notice }) : notice(r.notice);
+      r.later?.then((text) => text && notice(text));
+      const a = r.action;
+      if (!a) return;
+      if (a.type === 'view') store.dispatch({ type: 'ui/view', view: a.view });
+      else if (a.type === 'quit') actions.quit?.();
+      else if (a.type === 'attach') actions.attach?.(a.name);
+      else if (a.type === 'login') actions.login?.(a.tool, a.name);
+      else if (a.type === 'resume') actions.resume?.(a.id);
+      else if (a.type === 'diff') {
+        if (!engine?.diff) return notice('No task has started yet.', 'warn');
+        engine.diff(a.target).then(
+          (text) => store.dispatch({ type: 'ui/info', text }),
+          (e) => notice(`Could not show the diff: ${e.message}`, 'warn'),
+        );
+      }
+      return;
+    }
+    if (actions.startTask && store.getState().phase === 'idle' && !store.getState().task) return actions.startTask(p.text);
+    if (!engine) return notice('No task has started yet.', 'warn');
+    engine.userMessage(p.text, p.to === 'lead' ? null : p.to);
+  };
+
+  useInput((ch, key) => {
+    const st = store.getState();
+    if (st.overlays.permission) {
+      const id = st.overlays.permission.id;
+      if (ch === 'y' || ch === 'Y') engine?.decidePermission(id, 'allow');
+      else if (ch === 'a' || ch === 'A') engine?.decidePermission(id, 'allow_session');
+      else if (ch === 'n' || ch === 'N' || key.escape) engine?.decidePermission(id, 'deny');
+      return;
+    }
+    if (key.ctrl && ch === 'c') return actions.quit?.();
+    if (st.overlays.terms) {
+      if (key.return || key.escape) {
+        store.dispatch({ type: 'ui/closeOverlay', which: 'terms' });
+        actions.acceptTerms?.();
+      }
+      return;
+    }
+    if (st.overlays.info && (key.return || key.escape)) return store.dispatch({ type: 'ui/closeOverlay', which: 'info' });
+    if (key.escape) {
+      if (st.overlays.approval) return store.dispatch({ type: 'ui/closeOverlay', which: 'approval' });
+      if (st.overlays.question) return store.dispatch({ type: 'ui/closeOverlay', which: 'question' });
+      if (st.view !== 'team') return store.dispatch({ type: 'ui/view', view: 'team' });
+      return set('');
+    }
+    if (key.tab) return store.dispatch({ type: 'ui/focusNext', dir: key.shift ? -1 : 1 });
+    if (key.ctrl && ch === 'g') return store.dispatch({ type: 'ui/view', view: 'focus' }); // team ↔ one member large
+    if (key.pageUp) return store.dispatch({ type: 'ui/scroll', delta: 10 });
+    if (key.pageDown) return store.dispatch({ type: 'ui/scroll', delta: -10 });
+    if (key.end && !inputRef.current) return store.dispatch({ type: 'ui/scrollEnd' });
+    if (key.upArrow || key.downArrow) {
+      const h = history.current;
+      if (!h.list.length) return;
+      const i = key.upArrow ? (h.i < 0 ? h.list.length - 1 : Math.max(0, h.i - 1)) : h.i < 0 ? -1 : h.i + 1;
+      history.current = { ...h, i: i >= h.list.length ? -1 : i };
+      return set(history.current.i < 0 ? '' : h.list[history.current.i]);
+    }
+    if (!inputRef.current && /^[1-9]$/.test(ch) && !st.overlays.approval && !st.overlays.question && st.order[Number(ch) - 1] && key.meta) {
+      return store.dispatch({ type: 'ui/focus', name: st.order[Number(ch) - 1] });
+    }
+    const r = applyKey(inputRef.current, ch, key);
+    if (r.submit !== undefined) {
+      set('');
+      return submit(r.submit);
+    }
+    if (r.value !== inputRef.current) set(r.value);
+  });
+
+  const narrow = width < 80;
+  const ov = state.overlays;
+  const overlay = ov.permission
+    ? html`<${PermissionOverlay} req=${ov.permission} width=${width} />`
+    : ov.terms
+      ? html`<${TermsOverlay} text=${ov.terms.text} width=${width} />`
+      : ov.question
+      ? html`<${QuestionOverlay} q=${ov.question} width=${width} />`
+      : ov.approval
+        ? html`<${ApprovalOverlay} approval=${ov.approval} board=${state.board} width=${width} height=${Math.floor(height / 2)} />`
+        : null;
+  const chatH = narrow ? 3 : 5;
+  const overlayH = overlay ? (ov.terms && !ov.permission ? 9 : ov.approval && !ov.permission && !ov.question ? Math.min(Math.floor(height / 2), (ov.approval.plan?.tasks?.length ?? 0) + 4 + (ov.approval.gate ? 1 : 0) + (ov.approval.pr ? 1 : 0)) : 5) : 0;
+  const finalH = state.final ? 4 : 0;
+  const mainH = Math.max(5, height - 2 - (narrow ? 3 : 2) - chatH - 2 - overlayH - finalH);
+  const focus = state.members[state.focus];
+
+  const colors = state.colors ?? {};
+  const board = (w, h) => html`<${BoardPane} board=${state.board} members=${state.members} colors=${colors} width=${w} height=${h} />`;
+  const boardHeight = (h) => Math.max(4, Math.min(state.board.stages.length + state.board.tasks.length + 4, Math.floor(h / 3)));
+  let main;
+  if (ov.info) main = html`<${InfoPane} text=${ov.info.text} width=${width} height=${mainH} />`;
+  else if (state.view === 'plan') main = board(width, mainH);
+  else if (state.view === 'team') {
+    // every AI in its own colored pane; the board on the right when there is room, else below
+    if (width >= 90) {
+      const boardW = Math.min(40, Math.max(30, Math.floor(width * 0.3)));
+      main = html`<${Box}><${TeamView} state=${state} width=${width - boardW} height=${mainH} />${board(boardW, mainH)}</${Box}>`;
+    } else {
+      const boardH = boardHeight(mainH);
+      main = html`<${Box} flexDirection="column"><${TeamView} state=${state} width=${width} height=${mainH - boardH} />${board(width, boardH)}</${Box}>`;
+    }
+  } else {
+    const pane = (w, h) => html`<${MemberPane} member=${focus} width=${w} height=${h} isLead=${state.lead === state.focus} color=${colors[state.focus]} focused=${true} />`;
+    if (narrow) {
+      const boardH = Math.max(4, Math.min(state.board.stages.length + state.board.tasks.length + 4, Math.floor(mainH / 2)));
+      main = html`<${Box} flexDirection="column">${pane(width, mainH - boardH)}${board(width, boardH)}</${Box}>`;
+    } else {
+      const boardW = Math.min(48, Math.max(28, Math.floor(width * 0.36)));
+      main = html`<${Box}>${pane(width - boardW, mainH)}${board(boardW, mainH)}</${Box}>`;
+    }
+  }
+
+  const hint = ov.approval ? 'Enter to approve · or type changes and press Enter' : ov.question ? 'Type your answer and press Enter' : state.phase === 'idle' && !state.task && actions.startTask ? 'Describe the task and press Enter' : HINT;
+  return html`<${Box} flexDirection="column" width=${width}>
+    <${Header} state=${state} width=${width} />
+    <${TeamBar} state=${state} width=${width} />
+    ${main}
+    ${state.final ? html`<${FinalBanner} final=${state.final} width=${width} />` : null}
+    <${ChatPane} chat=${state.chat} colors=${colors} width=${width} height=${chatH} />
+    ${overlay}
+    <${InputLine} value=${input} hint=${hint} width=${width} />
+  </${Box}>`;
+}
+
+export function renderApp({ store, engine, actions, cmdCtx, stdout, stdin }) {
+  return render(html`<${App} store=${store} engine=${engine} actions=${actions} cmdCtx=${cmdCtx} />`, { exitOnCtrlC: false, patchConsole: true, ...(stdout ? { stdout } : {}), ...(stdin ? { stdin } : {}) });
+}
+
