@@ -268,6 +268,18 @@ function roleCmd(args, workspace, o) {
   throw new Error('Usage: gathercode role list | show <name> | add <name> "description" [--global] | remove <name> [--global]');
 }
 
+// /doctor, /skills and /trust inside the UI
+function uiChecks(workspace, cfg, o = {}) {
+  return {
+    heldBack: cfg.heldBack ?? [],
+    doctor: async () => {
+      const sandboxed = o.sandbox || loadTeam(workspace)?.sandbox === true;
+      return formatDoctor(await runDoctor({ accounts: new AccountStore(), toolCfgs: cfg.tools, workspace, skills: cfg.skills, personalSetup: cfg.personalSetup, sandbox: sandboxed ? cfg.sandbox : null }));
+    },
+    skills: () => (cfg.skills?.enabled === false ? 'Skill sharing is off (skills.enabled is false in config.json).' : formatSkills(findSkills(workspace, cfg.skills))),
+  };
+}
+
 function initCmd(workspace, accounts = new AccountStore()) {
   const toolCfgs = loadConfig({ workspace }).tools;
   return runWizard({ accounts, toolCfgs, workspace, ask, login: ({ tool, name }) => loginAccount({ tool, name, accounts, toolCfgs }) });
@@ -366,7 +378,7 @@ async function main() {
   const tui = runTui({
     engine,
     store,
-    cmdCtx: { accounts, team, saveTeam: (t) => (o.mock ? null : saveTeam(workspace, t)), listSessions: () => listSessions(root), tools, root },
+    cmdCtx: { accounts, team, saveTeam: (t) => (o.mock ? null : saveTeam(workspace, t)), listSessions: () => listSessions(root), tools, root, ...uiChecks(root, cfg, o) },
     startTask: (text) => {
       engine.task = text;
       start(engine);
@@ -707,7 +719,7 @@ async function attachCmd(root, idArg, o) {
   const tui = runTui({
     engine: c.engine,
     store,
-    cmdCtx: { accounts, team: c.engine.team, saveTeam: (t) => saveTeam(root, t), listSessions: () => listSessions(root), tools: cfg.tools, root },
+    cmdCtx: { accounts, team: c.engine.team, saveTeam: (t) => saveTeam(root, t), listSessions: () => listSessions(root), tools: cfg.tools, root, ...uiChecks(root, cfg, o) },
     resume: async () => {
       const r = await c.engine.resume();
       if (r && !r.ok) store.dispatch({ type: 'ui/notice', text: r.error });

@@ -3,6 +3,8 @@ import { normalizeMember, validateTeam } from '../team/config.js';
 import { TOOLS } from '../tools/index.js';
 import { loadRoles, writeRole, removeRole, BUILTIN_ROLES } from '../roles.js';
 import { gathercodeHome } from '../accounts.js';
+import { trustState, trustProject, forgetProject, formatRunnables } from '../trust.js';
+import { helpText } from './complete.js';
 
 const hhmm = (t) => (t ? new Date(t).toTimeString().slice(0, 5) : '?');
 
@@ -24,24 +26,7 @@ export function parseInput(text, memberNames = []) {
   return { kind: 'message', to: 'lead', text: t };
 }
 
-export const HELP = [
-  'Plain text goes to the lead (whole team) · @name text goes to one member · /command',
-  '/team list · /team add <name> <tool> <account...> [--model m] [--roles a,b|auto]',
-  '              [--effort e] [--permission ask|auto|yolo]',
-  '/team set <name> key=value... · /team remove <name>',
-  '/role list · /role show <name> · /role add <name> <what it does> · /role remove <name>',
-  '/account list · /account add <tool> <name> · /account remove <tool> <name>',
-  '/account set <tool> <name> share=<n>  how many members may use one account at once',
-  '/attach <name>            open that member\'s CLI directly (you return when you quit it)',
-  '/switch <name> <account>  switch account by hand',
-  '/stop [name]              pause that member (no name: stop everything)',
-  '/lead <name>              make that member the lead',
-  '/approve [changes]        approve the plan, or request changes',
-  '/diff <name|task>         what that member (or the task\'s owner) has changed so far',
-  '/plan board · /focus zoom one member · /grid all panes',
-  '/sessions past sessions · /resume [id] resume · /help · /quit',
-  'Keys: Tab/Shift+Tab select member · Ctrl+G all panes ↔ zoom · PgUp/PgDn scroll · Esc close',
-].join('\n');
+export const HELP = helpText();
 
 // --team add flags → partial member spec
 function parseFlags(args) {
@@ -176,12 +161,35 @@ function role(cmd, ctx) {
       const r = loadRoles(where).get(String(name ?? '').toLowerCase());
       return { notice: r ? `${r.name} (${SOURCE[r.source]}): ${r.description}\n${r.instructions || '(no instructions)'}` : `No role called ${name} (see /role list).` };
     }
+    if (sub === 'give') {
+      const roles = cmd.args.slice(2).join(',');
+      if (!name || !roles) return { notice: 'Usage: /role give <member> <role,role…|auto>' };
+      const known = loadRoles(where);
+      const list = parseRoles(roles);
+      const unknown = list === 'auto' ? [] : list.filter((r) => !known.has(r.toLowerCase()));
+      const r = teamOp(ctx, (t) => {
+        const m = t.members.find((x) => x.name === name);
+        if (!m) return `No such member: ${name}`;
+        m.roles = list;
+      }, `${name}: roles ${list === 'auto' ? 'auto (the lead decides)' : list.join(', ')}.`);
+      return unknown.length ? { notice: `${r.notice}\n${unknown.join(', ')} ${unknown.length === 1 ? 'is not a role yet' : 'are not roles yet'}: make it with /role add <name> <what it does>.` } : r;
+    }
+    if (sub === 'edit') {
+      const key = String(name ?? '').toLowerCase();
+      const r = loadRoles(where).get(key);
+      if (!r) return { notice: `No role called ${name}. Make it first: /role add ${name ?? '<name>'} <what it does>` };
+      let file = r.source === 'built-in' ? null : r.file;
+      // a built-in role is copied into this project first; your copy then takes its place here
+      if (!file) file = writeRole({ ...where, name: key, description: r.description, instructions: r.instructions });
+      reload();
+      return { notice: `Opening ${file}`, action: { type: 'edit', file, after: reload } };
+    }
     if (sub === 'add') {
       const description = (cmd.rest ?? '').replace(/^\s*add\s+\S+\s*/, '').trim();
       if (!name || !description) return { notice: 'Usage: /role add <name> <what someone in this role does>' };
       const file = writeRole({ ...where, name, description });
       reload();
-      return { notice: `Made the role ${name.toLowerCase()} for this project (${file}). Write how it should work in that file; members get it from their next turn. Give it with /team set <member> roles=${name.toLowerCase()}.` };
+      return { notice: `Made the role ${name.toLowerCase()} for this project (${file}). Write how it works with /role edit ${name.toLowerCase()}, then give it with /role give <member> ${name.toLowerCase()}.` };
     }
     if (sub === 'remove') {
       if (removeRole({ ...where, name })) {
@@ -193,7 +201,29 @@ function role(cmd, ctx) {
   } catch (e) {
     return { notice: e.message };
   }
-  return { notice: 'Usage: /role list | show <name> | add <name> <what it does> | remove <name>' };
+  return { notice: 'Usage: /role list | give <member> <roles> | show <role> | add <name> <what it does> | edit <role> | remove <role>' };
+}
+
+// /trust: the project's own MCP servers, hooks and plugins (members run them only once you trust it)
+function trust(sub, ctx) {
+  const where = { home: ctx.roleHome ?? gathercodeHome() };
+  const root = ctx.root ?? process.cwd();
+  const apply = () => ctx.engine?.refreshTrust?.();
+  if (sub === 'remove') {
+    const was = forgetProject(root, where);
+    apply();
+    return { notice: was ? 'This project is no longer trusted: from their next turn, members run without its own MCP servers, hooks and plugins.' : 'This project was not trusted.' };
+  }
+  const t = trustState(root, where);
+  if (!t.items.length) return { notice: 'This project has no MCP servers, hooks or plugins of its own: there is nothing to trust.' };
+  if (sub === 'yes') {
+    trustProject(root, where);
+    apply();
+    const held = ctx.heldBack?.length ? `\nThe MCP servers in .gathercode/config.json (${ctx.heldBack.join(', ')}) are added the next time you start GatherCode.` : '';
+    return { notice: `Trusted. From their next turn, members may run:\n${formatRunnables(t.items)}\nIf any of them changes, you are asked again. Take it back: /trust remove${held}` };
+  }
+  if (sub) return { notice: 'Usage: /trust [yes|remove]' };
+  return { notice: t.trusted ? `You trust this project. Members may run:\n${formatRunnables(t.items)}\nTake it back: /trust remove` : `Members run without these until you trust this project:\n${formatRunnables(t.items)}\nTrust it: /trust yes` };
 }
 
 export function runCommand(cmd, ctx = {}) {
@@ -222,6 +252,12 @@ export function runCommand(cmd, ctx = {}) {
     case 'role':
     case 'roles':
       return role(cmd, ctx);
+    case 'trust':
+      return trust(a0, ctx);
+    case 'doctor':
+      return ctx.doctor ? { notice: 'Checking tools, accounts and setup…', later: ctx.doctor() } : { notice: 'Run gathercode doctor in a terminal.' };
+    case 'skills':
+      return { notice: ctx.skills?.() ?? 'Run gathercode skills in a terminal.' };
     case 'attach':
       if (!a0) return { notice: 'Usage: /attach <name>' };
       return has(a0) ? { action: { type: 'attach', name: a0 } } : { notice: `No such member: ${a0}` };

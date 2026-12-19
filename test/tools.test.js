@@ -35,7 +35,8 @@ test('claude args: auto/ask/yolo permissions', () => {
 
 test('agy args resume + yolo', () => {
   const a = getTool('agy').buildArgs({ sessionId: 'c1', model: 'pro', permission: 'yolo', argOpts: {} }, null);
-  assert.deepEqual(a.slice(0, 6), ['-p', '.', '--input-format', 'stream-json', '--output-format', 'stream-json']);
+  assert.deepEqual(a.slice(0, 4), ['--input-format', 'stream-json', '--output-format', 'stream-json']);
+  assert.ok(!a.includes('-p'), 'agy reads the prompt only from stdin in stream-json mode');
   assert.equal(after(a, '--conversation'), 'c1');
   assert.ok(a.includes('--dangerously-skip-permissions'));
 });

@@ -158,7 +158,7 @@ export class TeamEngine {
     this.failed.set(name, reason);
     this.board.members = this.board.members.filter((n) => n !== name);
     this.#emit({ type: 'member_failed', member: name, reason });
-    this.#warn(`${name} left the team: ${reason}`);
+    this.#warn(`${name} stopped after repeated failures (its tasks go to the others): ${clip(reason, 200)}`);
   }
 
   #setLead(name, votes = null, reason = '') {
@@ -998,7 +998,7 @@ export class TeamEngine {
       if (n >= MAX_TURN_FAILURES) {
         this.#markFailed(name, r.error || 'repeated failures');
         if (name === this.state.lead) this.#handoverLead('failed');
-      } else this.#warn(`${name}'s turn failed (${clip(r.error ?? '', 200)}). Retrying.`);
+      } else if (n === 1) this.#warn(`${name}'s turn failed, trying again: ${clip(r.error ?? '', 200)}`);
       return;
     }
     this.failCount.set(name, 0);
@@ -1335,6 +1335,13 @@ export class TeamEngine {
   }
 
   // /role add and remove: members get the new definitions from their next turn
+  // /trust yes|remove while running: members pick up the change from their next turn
+  refreshTrust() {
+    this.trust = trustState(this.root, { home: this.accounts.home });
+    for (const m of this.members.values()) m.untrusted = this.trust.untrustedTools.includes(m.tool.id);
+    return { trusted: this.trust.trusted };
+  }
+
   reloadRoles() {
     this.roles = loadRoles({ root: this.root, home: this.accounts.home });
     return [...this.roles.keys()];

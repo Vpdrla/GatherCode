@@ -20,6 +20,28 @@ export function runInteractive({ command, args = [], cwd, env = process.env }) {
   });
 }
 
+// The editor for /role edit: $VISUAL or $EDITOR, else Notepad on Windows, else nano (vi if nano is missing).
+export function editorCommand(env = process.env, platform = process.platform) {
+  const set = (env.VISUAL || env.EDITOR || '').trim();
+  if (set) {
+    const [command, ...args] = set.split(/\s+/);
+    return { command, args, fallback: null };
+  }
+  if (platform === 'win32') return { command: 'notepad', args: [], fallback: null };
+  return { command: 'nano', args: [], fallback: { command: 'vi', args: [] } };
+}
+
+export async function editFile(file, { run = runInteractive, env = process.env, platform = process.platform } = {}) {
+  const ed = editorCommand(env, platform);
+  let used = ed;
+  let r = await run({ command: ed.command, args: [...ed.args, file], env });
+  if (!r.ok && r.error && ed.fallback) {
+    used = ed.fallback;
+    r = await run({ command: used.command, args: [...used.args, file], env });
+  }
+  return { ...r, editor: used.command };
+}
+
 // Opens the tool's own login flow inside the account's isolated folder.
 // sandbox: config.json "sandbox" to sign in from inside the container (macOS keeps some logins in
 // the Keychain, which a container cannot see; signing in there puts the login in the account folder).
@@ -127,6 +149,13 @@ export function runTui({ engine, store, cmdCtx = {}, onQuit, startTask, resume, 
       suspend(async () => {
         const r = await loginAccount({ tool, name, accounts: cmdCtx.accounts, toolCfgs: cmdCtx.tools ?? current?.toolCfgs });
         notice(r.ok ? `Closed the ${tool} ${name} sign-in.` : `Could not run the ${tool} ${name} sign-in: ${r.error ?? `exit ${r.code}`}`, r.ok ? 'info' : 'warn');
+      }),
+    edit: (file, after) =>
+      suspend(async () => {
+        console.log(`\n[GatherCode] Opening ${file}. Save and close the editor to come back.\n`);
+        const r = await editFile(file);
+        after?.();
+        notice(r.error ? `Could not open an editor (${r.error}). Set EDITOR, or edit ${file} yourself.` : `Saved. Members with this role get it from their next turn.`, r.error ? 'warn' : 'info');
       }),
     startTask,
     resume,

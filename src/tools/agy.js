@@ -39,7 +39,8 @@ export default {
   personalKeys: ({ home }) => [{ from: path.join(home, '.gemini', 'antigravity-cli', 'settings.json'), to: 'home/.gemini/antigravity-cli/settings.json', key: 'permissions', when: 'permissions' }],
 
   buildArgs(o = {}, flags = null) {
-    const a = ['-p', '.', '--input-format', 'stream-json', '--output-format', 'stream-json'];
+    // no -p: in stream-json input mode agy reads the prompt only from stdin and refuses one on the command line
+    const a = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
     const opt = (flag, v) => v && has(flags, flag) && a.push(flag, v);
     opt('--conversation', o.sessionId);
     opt('--model', o.model);
