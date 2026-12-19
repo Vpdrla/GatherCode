@@ -158,16 +158,24 @@ test('engine.refreshTrust updates members without a restart', async () => {
   fs.writeFileSync(path.join(root, '.mcp.json'), JSON.stringify({ mcpServers: { db: { command: 'db-server' } } }));
   engine.approve = engine.approve.bind(engine);
   const started = engine.start();
-  await new Promise((r) => setTimeout(r, 300));
-  const m = engine.members.get('cl');
-  assert.equal(m.untrusted, true);
-  const { trustProject } = await import('../src/trust.js');
-  trustProject(root, { home });
-  assert.deepEqual(engine.refreshTrust(), { trusted: true });
-  assert.equal(m.untrusted, false);
-  await engine.stop();
-  await engine.close?.();
-  await started.catch(() => {});
+  try {
+    // Members are created asynchronously; a slow runner (Windows CI) needs more than a fixed pause.
+    const t0 = Date.now();
+    while (!engine.members.get('cl')) {
+      if (Date.now() - t0 > 15000) throw new Error('timeout waiting for member cl');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const m = engine.members.get('cl');
+    assert.equal(m.untrusted, true);
+    const { trustProject } = await import('../src/trust.js');
+    trustProject(root, { home });
+    assert.deepEqual(engine.refreshTrust(), { trusted: true });
+    assert.equal(m.untrusted, false);
+  } finally {
+    await engine.stop();
+    await engine.close?.();
+    await started.catch(() => {});
+  }
 });
 
 test('compact panes keep what was said, tools used and errors; repeats show once', () => {
