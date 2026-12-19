@@ -3,6 +3,23 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Antigravity members failed every turn with newer `agy` versions ("--input-format stream-json reads prompts from
+  stdin"): GatherCode no longer passes `-p` along with the stdin prompt.
+
+### Changed
+- A calmer screen: the small panes show what members say, the tools they use and errors, with repeats shown once;
+  `Ctrl+G` still shows every line. Pane headers say what a member is doing in words, and a failed member's reason
+  is shown in full. The header and member bar are shorter.
+- A failing member warns once, not on every retry.
+
+### Added
+- Suggestions while typing `/` or `@`: commands, subcommands and member, role, tool and account names
+  (`Tab` or `Enter` takes one).
+- In the UI: `/role give`, `/role edit` (opens your editor), `/trust`, `/doctor` and `/skills`; long output scrolls.
+
 ## [0.1.0] - 2026-12-19
 
 First public release.

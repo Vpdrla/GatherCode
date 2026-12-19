@@ -78,6 +78,10 @@ class RemoteEngine {
   reloadRoles() {
     return this.call('reloadRoles', []);
   }
+
+  refreshTrust() {
+    return this.call('refreshTrust', []);
+  }
   unpause() {
     return this.call('unpause', []);
   }

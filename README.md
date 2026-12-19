@@ -173,7 +173,9 @@ Try empty input, huge input and unicode on everything you touch. Run ./scripts/s
 The description is one line; the rest is the instructions. A member with the role gets both whenever it plans,
 works or reviews, whatever its tool; the lead sees every role's description when it splits the work, and `auto`
 members pick from them. A project's role replaces yours of the same name, and yours replace the built-in one.
-In the UI: `/role list|show|add|remove` (a role made mid-run applies from the members' next turn).
+In the UI: `/role give <member> design,review` sets a member's roles, `/role add <name> <what it does>` makes one
+and `/role edit <name>` opens it in your editor (`$VISUAL`/`$EDITOR`, Notepad on Windows, else nano); editing a
+built-in role first copies it into the project. Changes apply from the members' next turn.
 `gathercode doctor` names roles in `team.json` that have no description yet.
 
 ## How a run goes
@@ -208,10 +210,14 @@ These are rules, not fixed phases:
 
 - **Every AI has its own pane and color.** The default view shows one pane per member, ordered by tool
   (Claude Code → Antigravity → Codex → OpenCode).
+- **The small panes show only what matters:** what the member says, the tools it uses and errors, with a repeated
+  line shown once (`×3`). `Ctrl+G` zooms one member with every line, thinking and tool output included.
+- A pane's top line is the member, `★` for the lead, what it is doing (`working on t2`, `reviewing the plan`) and,
+  dimmed, its tool and account. A failed member shows why in red, in full.
 - Colors follow the tool: **Claude Code orange · Antigravity blue · Codex green · OpenCode purple**. Several members
   of one tool get different shades of the same color.
-- The same color marks the member's pane border, the team bar at the top, its name in the team chat and its tasks
-  on the board, so you can see at a glance who is doing what.
+- The same color marks the member's pane border, its name in the team chat and its tasks on the board, so you can
+  see at a glance who is doing what.
 - The selected member has a double border; a failed member has a red border.
 - The board sits on the right on wide terminals and below on narrow ones. With many members, only the panes around
   the selected one fit; Tab brings the others into view.
@@ -222,11 +228,13 @@ These are rules, not fixed phases:
 |---|---|
 | plain text | To the lead (an instruction for the whole team) |
 | `@name text` | Directly to that member |
-| `Tab` / `Shift+Tab` | Select a member (double border) |
+| `Tab` / `Shift+Tab` | Select a member (double border) when there is no suggestion |
 | `Ctrl+G` | All panes ↔ the selected member zoomed (`/focus`, `/grid`) · `/plan` shows the board large |
 | `PgUp` / `PgDn` / `End` | Scroll the output |
 | `Esc` | Close a window · deny in the permission window |
-| `↑` `↓` | Input history |
+| `/` | Shows the commands; as you type, what can follow (subcommands, member, role, tool and account names) |
+| `Tab` / `Enter` on a suggestion | Take it (`↑` `↓` pick another) |
+| `↑` `↓` | Input history, or scroll long output such as `/help` and `/doctor` |
 
 | Command | Action |
 |---|---|
@@ -237,6 +245,9 @@ These are rules, not fixed phases:
 | `/approve [changes]` | Approve the plan or request changes |
 | `/diff <name\|task>` | What that member (or the task's owner) has changed so far |
 | `/team …` · `/account …` | Manage the team and accounts (`/account add` opens the sign-in) |
+| `/role give\|add\|edit\|show\|list\|remove` | Give members roles and write your own ([Roles](#roles)) |
+| `/trust [yes\|remove]` | What the project's own MCP servers, hooks and plugins are; trust them for running members |
+| `/doctor` · `/skills` | Check tools, accounts and setup · the skills members share |
 | `/sessions` · `/resume` | Past sessions · resume a stopped one |
 | `/help` · `/quit` | Help · quit (`Ctrl+C` also quits) |
 

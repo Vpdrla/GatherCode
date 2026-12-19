@@ -2,7 +2,7 @@
 import React from 'react';
 import htm from 'htm';
 import { Box, Text } from 'ink';
-import { TOOL_INFO, groupByTool, paneOrder, toolLabel } from './colors.js';
+import { paneOrder, toolLabel } from './colors.js';
 
 export const html = htm.bind(React.createElement);
 
@@ -18,20 +18,15 @@ export const STATUS = {
 export const TASK = { done: ['✓', 'green'], in_progress: ['◐', 'yellow'], review: ['◑', 'cyan'], pending: ['○', 'gray'], failed: ['✗', 'red'], blocked: ['⊘', 'red'] };
 const PHASE = { idle: 'ready', setup: 'setting up', kickoff: 'kickoff', planning: 'planning', awaiting_approval: 'awaiting approval', running: 'running', paused: 'waiting for usage', finishing: 'finishing', done: 'done', error: 'error', stopped: 'stopped' };
 
-const rolesText = (r) => (r === 'auto' ? 'auto' : (r ?? []).join(','));
-
 export function Header({ state, width }) {
   const tasks = state.board.tasks;
   const done = tasks.filter((t) => t.status === 'done').length;
-  const running = Object.values(state.members).filter((m) => m.status === 'running').length;
   const stage = currentStage(state.board);
   const parts = [
-    `Task: ${state.task || '(none yet)'}`,
-    state.lead ? `Lead: ${state.lead}` : null,
-    `Phase: ${PHASE[state.phase] ?? state.phase}${stage ? `·${stage}` : ''}`,
-    tasks.length ? `Tasks ${done}/${tasks.length}` : null,
-    `Running ${running}`,
-    state.pausedUntil ? `Resumes ${hhmm(state.pausedUntil)}` : null,
+    `${PHASE[state.phase] ?? state.phase}${stage ? ` · ${stage}` : ''}`,
+    tasks.length ? `${done}/${tasks.length} tasks done` : null,
+    state.pausedUntil ? `resumes ${hhmm(state.pausedUntil)}` : null,
+    state.task || '(no task yet)',
   ].filter(Boolean);
   return html`<${Box} width=${width}>
     <${Box} flexShrink=${0}><${Text} bold color="cyan">GatherCode </${Text}></${Box}>
@@ -44,29 +39,31 @@ function currentStage(board) {
   return open ? board.stages.find((s) => s.id === open.stage)?.name ?? '' : '';
 }
 
+// What a member is doing, in words (the engine's turn labels are internal).
+const LABELS = { kickoff: 'getting started', plan_draft: 'drafting the plan', plan_review: 'reviewing the plan', plan_revise: 'revising the plan', approve_revise: 'revising the plan', work: 'working on tasks', review: 'reviewing', messages: 'reading messages', conflict: 'fixing a merge conflict', summary: 'writing the summary', compare: 'comparing solutions' };
+const DUTIES = { proposals: 'proposals', orphans: 'assigning tasks', finish: 'checking if done', stall: 'unblocking' };
+export function labelText(label = '') {
+  const l = String(label);
+  if (l.startsWith('lead:')) return l.slice(5).split('+').map((d) => DUTIES[d] ?? d).filter(Boolean).join(', ') || 'leading';
+  return LABELS[l] ?? l;
+}
+
 export function memberBadge(m, { lead, focus }) {
   const st = STATUS[m.status] ?? STATUS.idle;
-  const extra = m.status === 'exhausted' && m.resetAt ? `→${hhmm(m.resetAt)}` : m.status === 'running' && m.currentLabel ? ` (${m.currentLabel})` : '';
-  const head = `${focus ? '▸' : ' '}${m.name}${lead ? '★' : ''}`;
-  const status = ` ${st.icon}${st.label}${extra}`;
-  const tail = ` [${rolesText(m.roles)}]${m.model ? ` ${m.model}` : ''} @${m.account ?? '-'}`;
-  return { st, head, status, tail, text: head + status + tail };
+  const extra = m.status === 'exhausted' && m.resetAt ? ` until ${hhmm(m.resetAt)}` : '';
+  const head = `${focus ? '▸' : ''}${m.name}${lead ? '★' : ''}`;
+  const status = ` ${st.icon}${m.status === 'idle' ? '' : st.label}${extra}`;
+  return { st, head, status, tail: '', text: head + status };
 }
 
 // Members grouped by tool; the tool name and every member are drawn in that member's color.
 export function TeamBar({ state, width }) {
-  const groups = groupByTool(state.order, state.members);
-  return html`<${Box} width=${width} flexWrap="wrap" columnGap=${2}>
-    ${groups.map(
-      (g) => html`<${Box} key=${g.tool} flexWrap="wrap" columnGap=${1}>
-        <${Text} bold color=${TOOL_INFO[g.tool]?.shades[0] ?? 'gray'}>${g.label}</${Text}>
-        ${g.names.map((n) => {
-          const b = memberBadge(state.members[n], { lead: state.lead === n, focus: state.focus === n });
-          const c = state.colors?.[n];
-          return html`<${Text} key=${n} wrap="truncate-end"><${Text} color=${c} bold>${b.head}</${Text}><${Text} color=${b.st.color}>${b.status}</${Text}><${Text} color=${c}>${b.tail}</${Text}></${Text}>`;
-        })}
-      </${Box}>`,
-    )}
+  const names = paneOrder(state.order, state.members);
+  return html`<${Box} width=${width} height=${1} overflow="hidden" columnGap=${2}>
+    ${names.map((n) => {
+      const b = memberBadge(state.members[n], { lead: state.lead === n, focus: state.focus === n });
+      return html`<${Text} key=${n} wrap="truncate-end"><${Text} color=${state.colors?.[n]} bold>${b.head}</${Text}><${Text} color=${b.st.color}>${b.status}</${Text}></${Text}>`;
+    })}
   </${Box}>`;
 }
 
@@ -81,12 +78,15 @@ const LINE_STYLE = {
   notice: { color: 'yellow' },
 };
 
+// mcp__gathercode__wait_for_task → wait_for_task; mcp__github__get_issue → github·get_issue
+export const shortTool = (t) => String(t ?? '').replace(/^mcp__gathercode__/, '').replace(/^mcp__(.+?)__/, '$1·');
+
 function lineText(l) {
   const ind = l.sub ? '  │ ' : '';
-  if (l.kind === 'tool') return `${ind}⏺ ${l.text}`;
+  if (l.kind === 'tool') return `${ind}⏺ ${shortTool(l.text)}`;
   if (l.kind === 'tool_result') return `${ind}  ⎿ ${l.ok === false ? '✗ ' : ''}${l.text}`;
   if (l.kind === 'subagent') return `${ind}⎇ Agent(${l.text}) ${l.status === 'running' ? '…' : l.status === 'done' ? '✓' : '✗'}`;
-  if (l.kind === 'turn') return `── ${l.text} ──`;
+  if (l.kind === 'turn') return `── ${labelText(l.text)} ──`;
   if (l.kind === 'thinking') return `${ind}✻ ${l.text}`;
   return `${ind}${collapseJson(l.text)}`;
 }
@@ -95,11 +95,27 @@ function lineText(l) {
 const collapseJson = (t) => String(t).replace(/```(?:json|JSON)?\n([\s\S]*?)```/g, (_, body) => `⟨JSON, ${body.split('\n').filter(Boolean).length} lines⟩`);
 
 // Flatten member lines into display rows (text lines may contain newlines).
-export function displayRows(lines, max, scroll = 0) {
+// compact (the small panes): only what was said, tools used and errors; thinking, tool output and
+// turn markers are left out (zoom with Ctrl+G for all of it), and a line repeated in a row shows once (×n).
+const COMPACT_SKIP = new Set(['thinking', 'tool_result', 'turn']);
+function compactLines(lines, hide) {
+  const out = [];
+  for (const l of lines) {
+    if (COMPACT_SKIP.has(l.kind) || (hide && l.kind === 'error' && String(l.text).trim() === hide)) continue;
+    if (l.kind === 'text' && /^```(?:json|JSON)?\n[\s\S]*```$/.test(String(l.text).trim())) continue; // answers meant for GatherCode
+    const prev = out[out.length - 1];
+    if (prev && prev.kind === l.kind && prev.text === l.text) out[out.length - 1] = { ...prev, times: (prev.times ?? 1) + 1 };
+    else out.push(l);
+  }
+  return out;
+}
+
+export function displayRows(lines, max, scroll = 0, { compact = false, hide = '' } = {}) {
   const rows = [];
+  if (compact) lines = compactLines(lines, String(hide).trim());
   for (let i = lines.length - 1; i >= 0 && rows.length < max + scroll; i--) {
     const l = lines[i];
-    const parts = lineText(l).split('\n');
+    const parts = (lineText(l) + (l.times ? ` (×${l.times})` : '')).split('\n');
     for (let j = parts.length - 1; j >= 0 && rows.length < max + scroll; j--) rows.unshift({ key: `${i}.${j}`, text: parts[j], style: LINE_STYLE[l.kind] ?? {} });
   }
   return scroll ? rows.slice(0, max) : rows.slice(-max);
@@ -109,16 +125,38 @@ export function paneStyle(member, color, focused) {
   return { borderColor: member?.status === 'failed' ? 'red' : color ?? 'gray', borderStyle: focused ? 'double' : 'round' };
 }
 
-export function MemberPane({ member, height, width, isLead, color, focused = false }) {
+// Text cut into lines of at most `w` characters (at spaces where it can), no more than `max` lines.
+export function wrapText(text, w, max) {
+  const out = [];
+  let rest = String(text ?? '').replace(/\s+/g, ' ').trim();
+  while (rest && out.length < max) {
+    if (rest.length <= w) {
+      out.push(rest);
+      rest = '';
+      break;
+    }
+    const cut = rest.lastIndexOf(' ', w) > w / 2 ? rest.lastIndexOf(' ', w) : w;
+    out.push(rest.slice(0, cut));
+    rest = rest.slice(cut).trimStart();
+  }
+  if (rest && out.length) out[out.length - 1] = `${out[out.length - 1].slice(0, Math.max(0, w - 1))}…`;
+  return out;
+}
+
+export function MemberPane({ member, height, width, isLead, color, focused = false, compact = false }) {
   if (!member) return html`<${Box} width=${width} height=${height}><${Text} dimColor>(no team members)</${Text}></${Box}>`;
   const st = STATUS[member.status] ?? STATUS.idle;
-  const rows = displayRows(member.lines, Math.max(1, height - 3 - (member.status === 'failed' ? 1 : 0)), member.scroll);
+  const failed = member.status === 'failed' ? wrapText(member.failedReason || 'failed', Math.max(10, width - 4), compact ? 3 : 4) : [];
+  const rows = displayRows(member.lines, Math.max(1, height - 3 - failed.length), member.scroll, { compact, hide: member.failedReason });
   const u = member.usage ?? {};
-  const head = `● ${member.name}${isLead ? ' ★lead' : ''} · ${toolLabel(member.tool)}${member.model ? `/${member.model}` : ''} · @${member.account ?? '-'}`;
-  const tail = `${member.currentTasks?.length && member.status === 'running' ? ` · ${member.currentTasks.join(',')}` : ''}${u.input ? ` · ${Math.round((u.input + u.output) / 1000)}k tok` : ''}${member.scroll ? ` · ↑${member.scroll}` : ''}`;
+  const tasks = member.currentTasks?.join(',');
+  const doing = member.status === 'running' && member.currentLabel ? (member.currentLabel === 'work' && tasks ? `working on ${tasks}` : labelText(member.currentLabel)) : '';
+  const head = `${member.name}${isLead ? ' ★' : ''}`;
+  const status = ` ${st.icon} ${doing || st.label}${member.status === 'exhausted' && member.resetAt ? ` until ${hhmm(member.resetAt)}` : ''}`;
+  const tail = `  ${toolLabel(member.tool)}${member.model ? `/${member.model}` : ''} @${member.account ?? '-'}${u.input ? ` · ${Math.round((u.input + u.output) / 1000)}k tok` : ''}${member.scroll ? ` · ↑${member.scroll}` : ''}`;
   return html`<${Box} flexDirection="column" width=${width} height=${height} paddingX=${1} ...${paneStyle(member, color, focused)}>
-    <${Text} wrap="truncate-end"><${Text} bold color=${color}>${head}</${Text}><${Text} color=${st.color}> · ${st.icon}${st.label}</${Text}><${Text} dimColor>${tail}</${Text}></${Text}>
-    ${member.status === 'failed' ? html`<${Text} color="red" wrap="truncate-end">${member.failedReason}</${Text}>` : null}
+    <${Text} wrap="truncate-end"><${Text} bold color=${color}>${head}</${Text}><${Text} color=${st.color}>${status}</${Text}><${Text} dimColor>${tail}</${Text}></${Text}>
+    ${failed.map((t, i) => html`<${Text} key=${`f${i}`} color="red" wrap="truncate-end">${t}</${Text}>`)}
     ${rows.map((r) => html`<${Text} key=${r.key} wrap="truncate-end" ...${r.style}>${r.text || ' '}</${Text}>`)}
   </${Box}>`;
 }
@@ -181,6 +219,18 @@ export function InputLine({ value, hint, width }) {
   </${Box}>`;
 }
 
+// What can come next while typing / or @: Tab (or Enter) takes the highlighted one.
+export function SuggestBox({ items, selected = 0, width }) {
+  if (!items?.length) return null;
+  const w = Math.min(Math.max(...items.map((x) => x.label.length)) + 2, Math.floor(width * 0.6));
+  return html`<${Box} flexDirection="column" width=${width}>
+    ${items.map((x, i) => {
+      const on = i === selected && x.insert != null;
+      return html`<${Text} key=${i} wrap="truncate-end"><${Text} color=${on ? 'cyan' : x.insert == null ? 'gray' : undefined} bold=${on}>${on ? '› ' : '  '}${x.label.padEnd(w)}</${Text}><${Text} dimColor>${x.hint ?? ''}</${Text}></${Text}>`;
+    })}
+  </${Box}>`;
+}
+
 export function PermissionOverlay({ req, width }) {
   const detail = req.input?.command ?? req.input?.file_path ?? JSON.stringify(req.input ?? {});
   return html`<${Box} flexDirection="column" width=${width} borderStyle="double" borderColor="yellow" paddingX=${1}>
@@ -213,10 +263,12 @@ export function QuestionOverlay({ q, width }) {
 }
 
 // Multi-line command output (/help, /team list, ...) shown in place of the panes until Enter or Esc.
-export function InfoPane({ text, width, height }) {
-  const lines = String(text).split('\n');
+export function InfoPane({ text, width, height, top = 0 }) {
+  const all = String(text).split('\n');
   const room = Math.max(1, height - 3);
-  const shown = lines.length > room ? [...lines.slice(0, room - 1), `… ${lines.length - room + 1} more lines (make the terminal taller to see them)`] : lines;
+  const start = Math.max(0, Math.min(top, all.length - room + 1));
+  const lines = all.slice(start);
+  const shown = lines.length > room ? [...lines.slice(0, room - 1), `… ${lines.length - room + 1} more lines (↓ or PgDn)`] : lines;
   return html`<${Box} flexDirection="column" width=${width} height=${height} borderStyle="round" borderColor="cyan" paddingX=${1}>
     ${shown.map((l, i) => html`<${Text} key=${i} wrap="truncate-end">${l || ' '}</${Text}>`)}
     <${Box} flexGrow=${1} />
@@ -265,7 +317,7 @@ export function TeamView({ state, width, height }) {
   return html`<${Box} flexDirection="column" width=${width}>
     ${chunks.map(
       (chunk, r) => html`<${Box} key=${r}>
-        ${chunk.map((n, i) => html`<${MemberPane} key=${n} member=${state.members[n]} width=${widths[i]} height=${paneH} isLead=${state.lead === n} color=${state.colors?.[n]} focused=${state.focus === n} />`)}
+        ${chunk.map((n, i) => html`<${MemberPane} key=${n} member=${state.members[n]} width=${widths[i]} height=${paneH} isLead=${state.lead === n} color=${state.colors?.[n]} focused=${state.focus === n} compact=${true} />`)}
       </${Box}>`,
     )}
     ${hidden ? html`<${Text} dimColor wrap="truncate-end">… ${hidden} more member${hidden === 1 ? '' : 's'}: select with Tab (Ctrl+G zooms one)</${Text}>` : null}
