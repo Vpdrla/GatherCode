@@ -41,6 +41,40 @@ test('agy args resume + yolo', () => {
   assert.ok(a.includes('--dangerously-skip-permissions'));
 });
 
+test('agy permission: auto allows commands and the team\'s MCP servers, keeping your own rules; ask only the bridge', () => {
+  const t = getTool('agy');
+  const flags = new Set(['--settings', '--dangerously-skip-permissions']);
+  const argOpts = { permissions: { allow: ['command(git)'], deny: ['command(rm)'], ask: ['url(*)'] }, mcpNames: ['gathercode', 'github'] };
+  const rules = (a) => JSON.parse(after(a, '--settings')).permissions;
+  assert.deepEqual(rules(t.buildArgs({ permission: 'auto', argOpts }, flags)), {
+    allow: ['command(git)', 'command(*)', 'url(*)', 'mcp(gathercode/*)', 'mcp(github/*)'],
+    deny: ['command(rm)'],
+    ask: ['url(*)'],
+  });
+  assert.deepEqual(rules(t.buildArgs({ permission: 'ask', argOpts }, flags)), { allow: ['command(git)', 'mcp(gathercode/*)'], deny: ['command(rm)'], ask: ['url(*)'] });
+  const yolo = t.buildArgs({ permission: 'yolo', argOpts }, flags);
+  assert.ok(yolo.includes('--dangerously-skip-permissions'));
+  assert.ok(!yolo.includes('--settings'), 'yolo leaves your settings.json rules (deny included) as they are');
+  assert.deepEqual(rules(t.buildArgs({ permission: 'auto', argOpts: {} }, flags)).allow, ['command(*)', 'url(*)', 'mcp(gathercode/*)']);
+  assert.ok(!t.buildArgs({ permission: 'auto', argOpts }, new Set()).includes('--settings'), 'an agy without --settings gets nothing it cannot read');
+});
+
+test('agy prepare reads only the permissions key of the account\'s settings, and names the MCP servers', async () => {
+  const c = ctx({ mcpServers: { github: { command: 'gh' } } });
+  const file = path.join(c.accountDir, 'home', '.gemini', 'antigravity-cli', 'settings.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ modelProvider: 'gemini', permissions: { deny: ['command(rm)'], allow: 'not a list' } }));
+  const o = await getTool('agy').prepare(c);
+  assert.deepEqual(o.permissions, { allow: [], deny: ['command(rm)'], ask: [] });
+  assert.deepEqual(o.mcpNames, ['github', 'gathercode']);
+  // your own login: ~/.gemini is the account folder
+  const s = ctx({ system: true });
+  fs.mkdirSync(path.join(s.accountDir, 'antigravity-cli'), { recursive: true });
+  fs.writeFileSync(path.join(s.accountDir, 'antigravity-cli', 'settings.json'), JSON.stringify({ permissions: { allow: ['command(npm)'] } }));
+  assert.deepEqual((await getTool('agy').prepare(s)).permissions, { allow: ['command(npm)'], deny: [], ask: [] });
+  assert.deepEqual((await getTool('agy').prepare(ctx())).permissions, { allow: [], deny: [], ask: [] }, 'no settings file');
+});
+
 test('codex args new vs resume and permissions', () => {
   const t = getTool('codex');
   const fresh = t.buildArgs({ model: 'gpt-5', effort: 'high', permission: 'auto', argOpts: { profile: 'gathercode' } }, null);
@@ -180,6 +214,61 @@ test('runTurn synthesizes result when stream has none', async () => {
   const missing = await runTurn({ command: 'gc-no-such-cli', args: [], stdin: '', cwd: tmpDir(), env: process.env, parser: getTool('codex').createParser(), onEvent: () => {} });
   assert.equal(missing.ok, false);
   assert.match(missing.error, /ENOENT|not found/);
+});
+
+// A member that starts a dev server in the background: the server inherits the CLI's output pipe and
+// keeps it open after the CLI has finished.
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const RESULT = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Built the page.', session_id: 's1', usage: { input_tokens: 5, output_tokens: 2 } });
+
+test('a background process left holding the output does not keep a finished turn open', async () => {
+  const dir = tmpDir();
+  const pidFile = path.join(dir, 'server.pid');
+  const script = `const { spawn } = require('child_process');
+const s = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: ['ignore', 'inherit', 'inherit'] });
+require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(s.pid));
+s.unref();
+console.log(${JSON.stringify(RESULT)});`;
+  const t0 = Date.now();
+  const r = await runTurn({ command: process.execPath, args: ['-e', script], stdin: '', cwd: dir, env: process.env, parser: getTool('claude').createParser(), exitGraceMs: 300 });
+  assert.ok(Date.now() - t0 < 10_000, `took ${Date.now() - t0}ms`);
+  assert.equal(r.ok, true);
+  assert.equal(r.text, 'Built the page.');
+  if (process.platform !== 'win32') {
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    for (let i = 0; i < 20 && alive(pid); i++) await new Promise((res) => setTimeout(res, 100));
+    assert.equal(alive(pid), false, 'the leftover background process is stopped');
+  }
+});
+
+test('a CLI that gives its result but never exits is ended after a quiet while', async () => {
+  const script = `console.log(${JSON.stringify(RESULT)}); setInterval(() => {}, 1000);`;
+  const t0 = Date.now();
+  const r = await runTurn({ command: process.execPath, args: ['-e', script], stdin: '', cwd: tmpDir(), env: process.env, parser: getTool('claude').createParser(), resultGraceMs: 300 });
+  assert.ok(Date.now() - t0 < 10_000, `took ${Date.now() - t0}ms`);
+  assert.equal(r.ok, true);
+  assert.equal(r.text, 'Built the page.');
+});
+
+test('output after a result keeps the turn open: only a quiet CLI is ended', async () => {
+  // opencode-like: a step result, then more work, then the end
+  const step = (n) => JSON.stringify({ type: 'step_finish', sessionID: 'ses', part: { type: 'step-finish', tokens: { input: n, output: 1 }, cost: 0 } });
+  const text = (t) => JSON.stringify({ type: 'text', sessionID: 'ses', part: { type: 'text', text: t } });
+  const script = `const out = (s) => console.log(s);
+out(${JSON.stringify(step(1))});
+setTimeout(() => out(${JSON.stringify(text('still working'))}), 150);
+setTimeout(() => out(${JSON.stringify(text('more'))}), 300);
+setTimeout(() => { out(${JSON.stringify(text('finished'))}); out(${JSON.stringify(step(2))}); }, 450);`;
+  const r = await runTurn({ command: process.execPath, args: ['-e', script], stdin: '', cwd: tmpDir(), env: process.env, parser: getTool('opencode').createParser(), resultGraceMs: 250 });
+  assert.equal(r.ok, true);
+  assert.match(r.text, /finished/);
 });
 
 test('in a project you have not trusted, each CLI leaves out the project\'s own servers, hooks and plugins', async () => {

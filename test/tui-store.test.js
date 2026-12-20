@@ -59,8 +59,8 @@ test('a member that appears later also gets a color', () => {
 test('reduce routes member text/tool/subagent events to that member', () => {
   const s = run([
     { type: 'turn_start', member: 'ag', turn: 1, label: 'work' },
-    { type: 'text', member: 'ag', text: 'Reading ' },
-    { type: 'text', member: 'ag', text: 'files' },
+    { type: 'text', member: 'ag', text: 'Reading ', delta: true },
+    { type: 'text', member: 'ag', text: 'files', delta: true },
     { type: 'tool', member: 'ag', id: 'x', name: 'run_command', input: { command: 'npm test' } },
     { type: 'tool_result', member: 'ag', id: 'x', ok: true, output: 'ok' },
     { type: 'subagent', member: 'cl', id: 's1', name: 'reviewer', task: 'Review the UI', status: 'running' },
@@ -160,6 +160,42 @@ test('the planning talk shows in the chat as who → whom', async () => {
     'ag → cl: agrees: Agreed.',
     'cl → team: Revised plan (your changes) · 2 tasks: Done.',
   ]);
+});
+
+test('a message you send shows once, not again when it reaches the board', () => {
+  const s = run([
+    { type: 'user_message', to: null, text: 'did you finish?' },
+    { type: 'message', from: 'user', to: 'cl', text: '[User instruction · whole team] did you finish?' },
+    { type: 'message', from: 'cl', to: 'ag', text: 'your turn' },
+  ]);
+  assert.deepEqual(s.chat.filter((c) => c.kind === 'user' || c.kind === 'message').map((c) => [c.from, c.text]), [['user', 'did you finish?'], ['cl', 'your turn']]);
+});
+
+test('the activity line: a spinner, who is working and for how long, and who has gone quiet', async () => {
+  const { activityLine, SPINNER } = await import('../src/tui/components.js');
+  const t0 = 1_000_000;
+  let s = run([
+    { type: 'engine_phase', phase: 'running' },
+    { type: 'turn_start', member: 'cl', label: 'work', ts: t0 },
+    { type: 'work_tasks', member: 'cl', tasks: ['t1'] },
+    { type: 'turn_start', member: 'ag', label: 'review', ts: t0 + 60_000 },
+    { type: 'text', member: 'ag', text: 'Looking at it', ts: t0 + 70_000 },
+    { type: 'tool', member: 'cl', name: 'Write', input: {}, ts: t0 + 150_000 },
+  ]);
+  const text = (segs) => segs.map((x) => x.text).join('');
+  const now = t0 + 192_000; // cl: 3m 12s in, ag: 2m 12s in, last said something 2m 02s ago
+  const line = activityLine(s, now, 3, 200);
+  assert.equal(line[0].text, SPINNER[3]);
+  assert.equal(text(line), `${SPINNER[3]} cl working on t1 3m 12s  ·  ag reviewing 2m 12s, no output for 2m 02s`);
+  assert.equal(line.find((x) => /no output/.test(x.text)).color, 'yellow');
+  assert.notEqual(activityLine(s, now, 4, 200)[0].text, line[0].text, 'the spinner turns');
+  const narrow = text(activityLine(s, now, 0, 40));
+  assert.ok(narrow.length <= 40, narrow);
+  assert.match(narrow, /cl 3m 12s/);
+  s = run([{ type: 'engine_phase', phase: 'awaiting_approval' }]);
+  assert.match(text(activityLine(s, now, 0, 100)), /Waiting for you to approve the plan/);
+  s = run([{ type: 'engine_phase', phase: 'idle' }]);
+  assert.deepEqual(activityLine(s, now, 0, 100), []);
 });
 
 test('ui actions: focus cycle, view, notices', () => {

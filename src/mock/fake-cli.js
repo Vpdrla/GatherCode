@@ -34,7 +34,7 @@ const flag = (f) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : null);
 
 const HELP = {
   claude: '-p --input-format --output-format --verbose --resume --model --effort --mcp-config --agents --settings --forward-subagent-text --append-system-prompt-file --permission-mode <mode>  Permission mode\n    (choices: "acceptEdits", "auto", "manual") --allowedTools --permission-prompts --permission-prompt-tool --dangerously-skip-permissions',
-  agy: '-p --input-format --output-format --conversation --model --effort --print-timeout --dangerously-skip-permissions --agent',
+  agy: '-p --input-format --output-format --conversation --model --effort --print-timeout --dangerously-skip-permissions --agent --settings',
   codex: 'exec --json --skip-git-repo-check --model --config --profile --trust --sandbox --approve-for-me --dangerously-bypass-approvals-and-sandbox',
   opencode: 'run --format --model --variant --session --auto --agent',
   gemini: '--output-format --prompt --model --resume --approval-mode',
@@ -65,6 +65,20 @@ const emit = async (o) => {
   if (DELAY) await sleep(DELAY);
 };
 const fence = (o) => '```json\n' + JSON.stringify(o, null, 2) + '\n```';
+// agy (1.6) puts each event's fields under its name: {"event":"result","result":{…}}
+const agyEmit = (event, fields, top = {}) => emit({ event, ...top, [event]: fields });
+// like the real agy: in a headless run an MCP call that no rule allows is refused
+const agyDenied = [];
+function agyRefuses(server) {
+  if (V !== 'agy' || argv.includes('--dangerously-skip-permissions')) return false;
+  let allow = [];
+  try {
+    allow = JSON.parse(flag('--settings') ?? '{}').permissions?.allow ?? [];
+  } catch {
+    /* not JSON: nothing allowed */
+  }
+  return !allow.some((r) => r === 'mcp(*)' || r === `mcp(${server}/*)`);
+}
 
 function resumeId() {
   if (V === 'claude') return flag('--resume');
@@ -85,7 +99,7 @@ const E = {
     if (F === 'claude') await emit({ type: 'system', subtype: 'init', session_id: sid, model: `fake-${V}`, tools: ['Bash', 'Agent'] });
     else if (V === 'gemini') await emit({ type: 'init', timestamp: new Date().toISOString(), session_id: sid, model: 'fake-gemini-cli' });
     else if (V === 'copilot') await emit({ type: 'session.start', data: { sessionId: sid, selectedModel: 'fake-copilot' } });
-    else if (V === 'agy') await emit({ event: 'init', cwd: process.cwd(), tools: ['run_command'], model: 'fake-gemini' });
+    else if (V === 'agy') await agyEmit('init', { cwd: process.cwd(), tools: ['run_command', 'call_mcp_tool'], permission_mode: 'request-review', model: 'fake-gemini' }, { conversation_id: sid });
     else if (V === 'codex') {
       await emit({ type: 'thread.started', thread_id: sid });
       await emit({ type: 'turn.started' });
@@ -101,8 +115,8 @@ const E = {
     }
     else if (V === 'agy') {
       step++;
-      for (const part of t.match(/[\s\S]{1,60}/g) ?? []) await emit({ event: 'step_update', conversation_id: sid, step_index: step, state: 'ACTIVE', step_type: 'agent_response', text_delta: part });
-      await emit({ event: 'step_update', conversation_id: sid, step_index: step, state: 'DONE', step_type: 'agent_response' });
+      for (const part of t.match(/[\s\S]{1,60}/g) ?? []) await agyEmit('step_update', { conversation_id: sid, step_index: step, state: 'ACTIVE', step_type: 'agent_response', text_delta: part });
+      await agyEmit('step_update', { conversation_id: sid, step_index: step, state: 'DONE', step_type: 'agent_response', text_delta: '\n', usage: { input_tokens: 700, output_tokens: 190 } });
     } else if (V === 'codex') await emit({ type: 'item.completed', item: { id: `item_${++step}`, type: 'agent_message', text: t } });
     else await emit({ type: 'text', sessionID: sid, part: { type: 'text', text: t } });
   },
@@ -122,8 +136,14 @@ const E = {
       await emit({ type: 'tool.execution_complete', data: { toolCallId: id, success: true, result: { content: output } } });
     } else if (V === 'agy') {
       step++;
-      await emit({ event: 'step_update', conversation_id: sid, step_index: step, state: 'ACTIVE', step_type: 'tool', tool_name: name, tool_info: { name, parameters: input } });
-      await emit({ event: 'step_update', conversation_id: sid, step_index: step, state: 'DONE', step_type: 'tool', tool_name: name, tool_info: { name, output } });
+      // MCP tools go through call_mcp_tool, as with the real agy
+      const [, server, mcpTool] = name.startsWith('mcp__') ? name.split('__') : [];
+      const info = server ? { name: 'call_mcp_tool', parameters: { Arguments: input, ServerName: server, ToolName: mcpTool } } : { name, parameters: input };
+      await agyEmit('step_update', { conversation_id: sid, step_index: step, state: 'ACTIVE', step_type: 'tool', tool_name: info.name, tool_info: info });
+      if (server && agyRefuses(server)) {
+        agyDenied.push({ action: 'mcp', display_name: 'McpTool' });
+        await agyEmit('step_update', { conversation_id: sid, step_index: step, state: 'ERROR', step_type: 'tool', tool_name: info.name, tool_info: { ...info, error: { type: 'TOOL_ERROR', message: `permission check failed for mcp "${server}/${mcpTool}": user denied permission for mcp(${server}/${mcpTool})` } } });
+      } else await agyEmit('step_update', { conversation_id: sid, step_index: step, state: 'DONE', step_type: 'tool', tool_name: info.name, tool_info: { ...info, output } });
     } else if (V === 'codex') {
       const item = name.startsWith('mcp__') ? { id, type: 'mcp_tool_call', server: 'gathercode', tool: name.split('__')[2], arguments: input } : { id, type: 'command_execution', command: `${name} ${JSON.stringify(input)}` };
       await emit({ type: 'item.started', item: { ...item, status: 'in_progress' } });
@@ -142,9 +162,9 @@ const E = {
       step++;
       const s = step;
       const info = { subagents: [{ type_name: `gc-${name}`, role, conversation_id: `${sid}-sub-${s}` }] };
-      await emit({ event: 'step_update', conversation_id: sid, step_index: s, state: 'ACTIVE', step_type: 'tool', tool_name: 'invoke_subagent', subagent_info: info });
+      await agyEmit('step_update', { conversation_id: sid, step_index: s, state: 'ACTIVE', step_type: 'tool', tool_name: 'invoke_subagent', subagent_info: info });
       await work(null);
-      await emit({ event: 'step_update', conversation_id: sid, step_index: s, state: 'DONE', step_type: 'tool', tool_name: 'invoke_subagent', subagent_info: info, tool_info: { name: 'invoke_subagent', output: 'ok' } });
+      await agyEmit('step_update', { conversation_id: sid, step_index: s, state: 'DONE', step_type: 'tool', tool_name: 'invoke_subagent', subagent_info: info, tool_info: { name: 'invoke_subagent', output: 'ok' } });
     } else if (V === 'opencode') {
       await emit({ type: 'tool_use', sessionID: sid, part: { type: 'tool', tool: 'task', callID: id, state: { status: 'running', input: { subagent_type: name, description: role } } } });
       await work(null);
@@ -162,7 +182,7 @@ const E = {
     } else if (V === 'copilot') {
       if (!ok) await emit({ type: 'session.error', data: { errorType: 'query', message: text } });
       await emit({ type: 'result', sessionId: sid, exitCode: ok ? 0 : 1, usage: { premiumRequests: 1 } });
-    } else if (V === 'agy') await emit({ event: 'result', conversation_id: sid, status: ok ? 'SUCCESS' : 'ERROR', response: ok ? text : '', ...(ok ? {} : { error: text }), usage: { input_tokens: 1400, output_tokens: 380 } });
+    } else if (V === 'agy') await agyEmit('result', { conversation_id: sid, status: ok ? 'SUCCESS' : 'ERROR', response: ok ? text : '', ...(ok ? {} : { error: text }), num_turns: 1, usage: { input_tokens: 1400, output_tokens: 380, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 1780 }, ...(agyDenied.length ? { denied_actions: agyDenied } : {}) });
     else if (V === 'codex') {
       if (ok) await emit({ type: 'turn.completed', usage: { input_tokens: 1100, cached_input_tokens: 200, output_tokens: 250 } });
       else {
@@ -191,6 +211,10 @@ async function readPrompt() {
 
 async function bridge(tool, args) {
   if (!process.env.GC_URL) return null;
+  if (agyRefuses('gathercode')) {
+    agyDenied.push({ action: 'mcp', display_name: 'McpTool' });
+    return null; // the real agy refuses the call: it never reaches GatherCode
+  }
   try {
     const r = await fetch(`${process.env.GC_URL}/bridge/call`, {
       method: 'POST',

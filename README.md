@@ -50,6 +50,10 @@ Notes on the newer tools:
   if they should run everything.
 - **Gemini CLI and Qwen Code** can't ask for approval when they run headless, and without it they can't edit files
   or run commands. So `permission: auto` lets them act; GatherCode's gate and reviews still check their work.
+- **Antigravity** refuses commands and MCP tools (GatherCode's own included) when no one can approve them. With
+  `permission: auto`, each run is given rules for that run only (never saved): commands, web pages and the team's
+  MCP servers are allowed, and your own `permissions` from agy's `settings.json` are kept, so your deny rules still
+  win. With `ask`, only GatherCode's tools are allowed. Anything agy still refuses shows in the member's pane.
 
 ## Quick start
 
@@ -246,6 +250,11 @@ A run usually goes like this, though the steps can overlap:
 
 ### The screen
 
+- The UI takes the whole terminal, like vim or less: scrolling shows nothing from before you started it, and your
+  shell comes back as it was when you quit.
+- The bottom line keeps a spinner turning while anyone is working, with who is working on what and for how long
+  (`codex-1 working on t2 3m 12s`). A member that has shown nothing for two minutes is marked `no output for …`,
+  so you can tell busy from stuck.
 - The default view has one pane per member, grouped by tool: Claude Code, Antigravity, Codex, OpenCode, Gemini CLI,
   Qwen Code, Copilot CLI, then Amp.
 - The small panes keep to what matters: what the member says, the tools it uses and errors. A line that repeats is
@@ -275,7 +284,9 @@ A run usually goes like this, though the steps can overlap:
 | `Tab` / `Shift+Tab` | Select a member (double border), when no suggestion is showing |
 | `Ctrl+G` | Switch between all panes and the selected member zoomed in (also `/focus` and `/grid`). `/plan` shows the board full size |
 | `Alt+1`…`Alt+9` | Select a member by its position |
-| `PgUp` / `PgDn` / `End` | Scroll the output |
+| `PgUp` / `PgDn` / `End` | Scroll the selected member's output |
+| Mouse wheel | Scroll what's under the mouse: the team chat, a member's pane or long output. A click selects a pane. While the UI has the mouse, hold `Shift` to select text (`Option` in iTerm2, `Fn` in Terminal.app), or start with `--no-mouse` |
+| `Shift+PgUp` / `Shift+PgDn` | Scroll the team chat |
 | `Esc` | Close a window · deny in the permission window |
 | `/` | Shows the commands (`↑` `↓` scroll through all of them); as you type, what can follow (subcommands, member, role, tool and account names) |
 | `Tab` / `Enter` on a suggestion | Take it (`↑` `↓` pick another) |
@@ -283,6 +294,7 @@ A run usually goes like this, though the steps can overlap:
 
 | Command | Action |
 |---|---|
+| `/chat` | The whole team chat, every message in full; `↑` `↓` `PgUp` `PgDn` or the wheel scroll it |
 | `/attach <name>` | Open that member's CLI on the same account and conversation. When you quit, you're back in the UI and the member knows what you talked about |
 | `/switch <name> <account>` | Move a member to another account yourself (the conversation carries over, as with automatic switching) |
 | `/stop [name]` | Pause a member (send it an `@name` message to wake it up). Without a name, stops everything |

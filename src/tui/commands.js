@@ -241,6 +241,8 @@ export function runCommand(cmd, ctx = {}) {
       return { action: { type: 'quit' } };
     case 'plan':
       return { action: { type: 'view', view: 'plan' } };
+    case 'chat':
+      return { action: { type: 'chat' } };
     case 'grid':
     case 'team-view':
       return { action: { type: 'view', view: 'team' } };

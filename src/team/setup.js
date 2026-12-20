@@ -92,6 +92,7 @@ export function makePrepareTurn({ ws, sessionDir, server, rules, mcpServers = {}
       member: member.name,
       dir: ws.dirs[member.name],
       accountDir: acct.dir,
+      system: !!acct.system,
       sessionDir,
       injector: ws.injectors[member.name],
       bridge: bridgeSpec(server, member.name, inside),

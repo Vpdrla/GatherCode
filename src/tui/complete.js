@@ -31,6 +31,7 @@ export const COMMANDS = [
   { name: 'lead', args: '<member>', about: 'make that member the lead' },
   { name: 'diff', args: '<member|task>', about: 'what a member or task has changed so far' },
   { name: 'plan', about: 'the whole board' },
+  { name: 'chat', about: 'the whole team chat, scrollable' },
   { name: 'focus', about: 'one member, large, with every line (Ctrl+G)' },
   { name: 'grid', about: 'every member side by side' },
   { name: 'trust', args: '[yes|remove]', about: 'the project\'s own MCP servers, hooks and plugins' },
@@ -124,6 +125,7 @@ export function helpText() {
     ...rows.map(([a, b]) => `${a.padEnd(w)}  ${b}`),
     '',
     'Keys: Tab complete a command, or select the next member · ↑↓ pick a suggestion or earlier input',
-    '      Ctrl+G one member large ↔ everyone · PgUp/PgDn scroll · Esc close',
+    '      Ctrl+G one member large ↔ everyone · PgUp/PgDn scroll a member · Shift+PgUp/PgDn the chat · Esc close',
+    'Mouse: the wheel scrolls what is under it, a click selects a pane (hold Shift to select text)',
   ].join('\n');
 }

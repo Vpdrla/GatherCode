@@ -1,12 +1,19 @@
 // The GatherCode screen: header, team bar, focused member | board, team chat, input + overlays.
-import { useState, useSyncExternalStore, useRef } from 'react';
-import { Box, useInput, useWindowSize, render } from 'ink';
-import { html, Header, TeamBar, MemberPane, BoardPane, ChatPane, InputLine, SuggestBox, PermissionOverlay, ApprovalOverlay, QuestionOverlay, TermsOverlay, InfoPane, FinalBanner, TeamView } from './components.js';
+import fs from 'node:fs';
+import { useState, useSyncExternalStore, useRef, useEffect } from 'react';
+import { Box, useInput, useStdin, useWindowSize, render } from 'ink';
+import { html, Header, TeamBar, MemberPane, BoardPane, ChatPane, InputLine, ActivityLine, SuggestBox, teamLayout, chatHistory, PermissionOverlay, ApprovalOverlay, QuestionOverlay, TermsOverlay, InfoPane, FinalBanner, TeamView } from './components.js';
 import { suggest } from './complete.js';
 import { loadRoles } from '../roles.js';
 import { TOOLS } from '../tools/index.js';
 import { parseInput, runCommand } from './commands.js';
 import { applyKey } from './input.js';
+import { paneOrder } from './colors.js';
+
+// Mouse reports (SGR mode): ESC [ < button ; x ; y, then M (press) or m (release). Ink drops them before
+// useInput, so they are read from the input stream itself.
+const MOUSE = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
+const inside = (r, x, y) => r && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 
 const HINT = 'Message the lead · @name one member · / commands · Tab next member · Ctrl+G zoom';
 const suggestRoom = (height) => (height >= 34 ? 8 : height >= 24 ? 6 : 4); // suggestion rows shown at once
@@ -19,6 +26,7 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
   const [input, setInput] = useState('');
   const inputRef = useRef('');
   const history = useRef({ list: [], i: -1 });
+  const layout = useRef(null); // where the main area, the chat and each pane are (set on every render)
   const set = (v) => {
     if (v !== inputRef.current) setSel(0);
     inputRef.current = v;
@@ -71,6 +79,12 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
       const a = r.action;
       if (!a) return;
       if (a.type === 'edit') return actions.edit ? actions.edit(a.file, a.after) : notice(`Edit ${a.file} in your editor.`);
+      if (a.type === 'chat') {
+        // opens on the newest messages; ↑ / PgUp / the wheel go back
+        const text = chatHistory(store.getState().chat, Math.max(10, width - 4));
+        const room = Math.max(1, (layout.current?.main.h ?? 10) - 3);
+        return store.dispatch({ type: 'ui/info', text, top: Math.max(0, text.split('\n').length - room + 1) });
+      }
       if (a.type === 'view') store.dispatch({ type: 'ui/view', view: a.view });
       else if (a.type === 'quit') actions.quit?.();
       else if (a.type === 'attach') actions.attach?.(a.name);
@@ -89,6 +103,29 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
     if (!engine) return notice('No task has started yet.', 'warn');
     engine.userMessage(p.text, p.to === 'lead' ? null : p.to);
   };
+
+  // the wheel scrolls what is under the mouse (the chat, a member's pane, long output); a click selects a pane
+  const onMouse = (button, x, y, press) => {
+    const L = layout.current;
+    if (!L) return;
+    const st = store.getState();
+    if (button === 64 || button === 65) {
+      const up = button === 64;
+      if (inside(L.chat, x, y)) return store.dispatch({ type: 'ui/chatScroll', delta: up ? 1 : -1 });
+      if (!inside(L.main, x, y)) return;
+      if (st.overlays.info) return store.dispatch({ type: 'ui/scroll', delta: up ? 3 : -3 });
+      const pane = L.panes.find((r) => inside(r, x, y));
+      if (pane) store.dispatch({ type: 'ui/scroll', delta: up ? 3 : -3, member: pane.name });
+      return;
+    }
+    if (button === 0 && press) {
+      const pane = L.panes.find((r) => inside(r, x, y));
+      if (pane && pane.name !== st.focus) store.dispatch({ type: 'ui/focus', name: pane.name });
+    }
+  };
+
+  const mouseRef = useRef(onMouse);
+  mouseRef.current = onMouse;
 
   useInput((ch, key) => {
     const st = store.getState();
@@ -131,6 +168,7 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
     }
     if (key.tab) return store.dispatch({ type: 'ui/focusNext', dir: key.shift ? -1 : 1 });
     if (key.ctrl && ch === 'g') return store.dispatch({ type: 'ui/view', view: 'focus' }); // team ↔ one member large
+    if (key.shift && (key.pageUp || key.pageDown)) return store.dispatch({ type: 'ui/chatScroll', delta: key.pageUp ? 3 : -3 });
     if (key.pageUp) return store.dispatch({ type: 'ui/scroll', delta: 10 });
     if (key.pageDown) return store.dispatch({ type: 'ui/scroll', delta: -10 });
     if (key.end && !inputRef.current) return store.dispatch({ type: 'ui/scrollEnd' });
@@ -151,6 +189,20 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
     }
     if (r.value !== inputRef.current) set(r.value);
   });
+
+  // after useInput, so Ink is already reading the stream (a data listener then only sees what Ink reads)
+  const { stdin } = useStdin();
+  useEffect(() => {
+    if (!stdin) return undefined;
+    let rest = '';
+    const onData = (d) => {
+      const s = rest + String(d);
+      rest = /\x1b\[<[\d;]*$/.exec(s)?.[0] ?? ''; // a report cut in two by the read
+      for (const m of s.matchAll(MOUSE)) mouseRef.current(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1, m[4] === 'M');
+    };
+    stdin.on('data', onData);
+    return () => stdin.off('data', onData);
+  }, [stdin]);
 
   const narrow = width < 80;
   const ov = state.overlays;
@@ -178,12 +230,16 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
   const chatH = Math.max(2, (height >= 44 ? 10 : height >= 34 ? 8 : height >= 26 ? 6 : narrow ? 3 : 4) - suggestH);
   const overlayH = overlay ? (ov.terms && !ov.permission ? 9 : ov.approval && !ov.permission && !ov.question ? Math.min(Math.floor(height / 2), (ov.approval.plan?.tasks?.length ?? 0) + 4 + (ov.approval.gate ? 1 : 0) + (ov.approval.pr ? 1 : 0)) : 5) : 0;
   const finalH = state.final ? 4 : 0;
-  const mainH = Math.max(5, height - 2 - barH - chatH - 2 - overlayH - finalH - suggestH); // header, slack, input
+  const mainH = Math.max(5, height - 2 - barH - chatH - 2 - 1 - overlayH - finalH - suggestH); // header, slack, input, activity line
   const focus = state.members[state.focus];
 
   const colors = state.colors ?? {};
   const board = (w, h) => html`<${BoardPane} board=${state.board} members=${state.members} colors=${colors} lead=${state.lead} width=${w} height=${h} />`;
   const boardHeight = (h) => Math.max(4, Math.min(state.board.stages.length + state.board.tasks.length + 4, Math.floor(h / 3)));
+  // where things are on screen (rows from the top), for the mouse
+  const mainTop = 1 + barH;
+  const panesAt = (x, y, w, h) => (state.view === 'team' ? teamLayout(paneOrder(state.order, state.members), state.focus, w, h).rects.map((r) => ({ ...r, x: r.x + x, y: r.y + y })) : focus ? [{ name: state.focus, x, y, w, h }] : []);
+  let panes = [];
   let main;
   if (ov.info) main = html`<${InfoPane} text=${ov.info.text} top=${ov.info.top ?? 0} width=${width} height=${mainH} />`;
   else if (state.view === 'plan') main = board(width, mainH);
@@ -191,21 +247,26 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
     // every AI in its own colored pane; the board on the right when there is room, else below
     if (width >= 90) {
       const boardW = Math.min(60, Math.max(34, Math.floor(width * 0.32)));
+      panes = panesAt(0, mainTop, width - boardW, mainH);
       main = html`<${Box}><${TeamView} state=${state} width=${width - boardW} height=${mainH} />${board(boardW, mainH)}</${Box}>`;
     } else {
       const boardH = boardHeight(mainH);
+      panes = panesAt(0, mainTop, width, mainH - boardH);
       main = html`<${Box} flexDirection="column"><${TeamView} state=${state} width=${width} height=${mainH - boardH} />${board(width, boardH)}</${Box}>`;
     }
   } else {
     const pane = (w, h) => html`<${MemberPane} member=${focus} width=${w} height=${h} isLead=${state.lead === state.focus} color=${colors[state.focus]} focused=${true} />`;
     if (narrow) {
       const boardH = Math.max(4, Math.min(state.board.stages.length + state.board.tasks.length + 4, Math.floor(mainH / 2)));
+      panes = panesAt(0, mainTop, width, mainH - boardH);
       main = html`<${Box} flexDirection="column">${pane(width, mainH - boardH)}${board(width, boardH)}</${Box}>`;
     } else {
       const boardW = Math.min(64, Math.max(34, Math.floor(width * 0.38)));
+      panes = panesAt(0, mainTop, width - boardW, mainH);
       main = html`<${Box}>${pane(width - boardW, mainH)}${board(boardW, mainH)}</${Box}>`;
     }
   }
+  layout.current = { main: { x: 0, y: mainTop, w: width, h: mainH }, chat: { x: 0, y: mainTop + mainH + finalH, w: width, h: chatH }, panes };
 
   const hint = ov.approval ? 'Enter to approve · or type changes and press Enter' : ov.question ? 'Type your answer and press Enter' : state.phase === 'idle' && !state.task && actions.startTask ? 'Describe the task and press Enter' : HINT;
   return html`<${Box} flexDirection="column" width=${width}>
@@ -213,10 +274,11 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
     ${barH ? html`<${TeamBar} state=${state} width=${width} />` : null}
     ${main}
     ${state.final ? html`<${FinalBanner} final=${state.final} width=${width} />` : null}
-    <${ChatPane} chat=${state.chat} colors=${colors} width=${width} height=${chatH} />
+    <${ChatPane} chat=${state.chat} colors=${colors} width=${width} height=${chatH} scroll=${state.chatScroll ?? 0} />
     ${overlay}
     <${SuggestBox} items=${offer} selected=${selected} more=${more} width=${width} />
     <${InputLine} value=${input} hint=${hint} width=${width} />
+    <${ActivityLine} state=${state} width=${width} />
   </${Box}>`;
 }
 
@@ -230,7 +292,34 @@ function isPartial(value, chosen) {
   return offered.toLowerCase().startsWith(typed.toLowerCase());
 }
 
-export function renderApp({ store, engine, actions, cmdCtx, stdout, stdin }) {
-  return render(html`<${App} store=${store} engine=${engine} actions=${actions} cmdCtx=${cmdCtx} />`, { exitOnCtrlC: false, patchConsole: true, ...(stdout ? { stdout } : {}), ...(stdin ? { stdin } : {}) });
+// The UI takes the whole terminal, like vim or less: it draws on the terminal's alternate screen, so
+// scrolling shows no earlier shell output, and the shell comes back as it was on exit. The mouse is
+// reported (wheel to scroll, click to select a pane) unless mouse is false; while it is, the terminal's
+// own text selection needs Shift (Option in iTerm2, Fn in Terminal.app).
+export const MOUSE_ON = '\x1b[?1000h\x1b[?1006h';
+export const MOUSE_OFF = '\x1b[?1000l\x1b[?1006l';
+
+export function renderApp({ store, engine, actions, cmdCtx, stdout = process.stdout, stdin, mouse = true, fullscreen = true }) {
+  const tty = !!stdout.isTTY;
+  const ink = render(html`<${App} store=${store} engine=${engine} actions=${actions} cmdCtx=${cmdCtx} />`, { exitOnCtrlC: false, patchConsole: true, alternateScreen: fullscreen && tty, stdout, ...(stdin ? { stdin } : {}) });
+  if (!(mouse && tty)) return ink;
+  stdout.write(MOUSE_ON);
+  // a crash or process.exit must not leave the terminal reporting the mouse
+  const off = () => {
+    try {
+      if (typeof stdout.fd === 'number') fs.writeSync(stdout.fd, MOUSE_OFF);
+      else stdout.write(MOUSE_OFF);
+    } catch {
+      /* the terminal is gone */
+    }
+  };
+  process.once('exit', off);
+  const unmount = ink.unmount.bind(ink);
+  ink.unmount = (...a) => {
+    process.off('exit', off);
+    off();
+    return unmount(...a);
+  };
+  return ink;
 }
 

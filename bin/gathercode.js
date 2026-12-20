@@ -71,6 +71,7 @@ Options:
       --full             every member weighs in, votes a lead and reviews the plan
       --sandbox          run every member and the gate in a container that sees only this project (Docker)
       --headless         no UI (see above) · --accept-terms: accept the terms notice without the UI
+      --no-mouse         leave the mouse to the terminal (no wheel scrolling in the UI; also GATHERCODE_MOUSE=0)
   -h, --help / -v, --version
 `;
 
@@ -93,6 +94,7 @@ function parseArgs(argv) {
     else if (a === '--live') o.live = true;
     else if (a === '--system') o.system = true;
     else if (a === '--headless') o.headless = true;
+    else if (a === '--no-mouse') o.mouse = false;
     else if (a === '--compare') o.compare = true;
     else if (a === '--sandbox') o.sandbox = true;
     else if (a === '--global') o.global = true;
@@ -376,6 +378,7 @@ async function main() {
     eng.start().catch(() => {});
   };
   const tui = runTui({
+    mouse: o.mouse !== false && process.env.GATHERCODE_MOUSE !== '0',
     engine,
     store,
     cmdCtx: { accounts, team, saveTeam: (t) => (o.mock ? null : saveTeam(workspace, t)), listSessions: () => listSessions(root), tools, root, ...uiChecks(root, cfg, o) },
@@ -720,6 +723,7 @@ async function attachCmd(root, idArg, o) {
   const store = createStore(c.hub, { engine: c.engine });
   const accounts = new AccountStore();
   const tui = runTui({
+    mouse: o.mouse !== false && process.env.GATHERCODE_MOUSE !== '0',
     engine: c.engine,
     store,
     cmdCtx: { accounts, team: c.engine.team, saveTeam: (t) => saveTeam(root, t), listSessions: () => listSessions(root), tools: cfg.tools, root, ...uiChecks(root, cfg, o) },

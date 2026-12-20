@@ -171,6 +171,90 @@ test('before a plan, the board lists the team and what each member does', async 
   ui.unmount();
 });
 
+test('the mouse wheel scrolls the chat or the pane under it; a click selects a pane', async () => {
+  const { hub, ui, store } = setup({ width: 140, height: 40 });
+  for (let i = 1; i <= 30; i++) hub.emit({ type: 'message', from: 'cl', to: 'ag', text: `note ${i}` });
+  for (let i = 1; i <= 50; i++) hub.emit({ type: 'text', member: 'ag', text: `ag line ${i}` });
+  await tick();
+  const at = (re) => {
+    const lines = frame(ui).split('\n');
+    const y = lines.findIndex((l) => re.test(l));
+    return { x: lines[y].search(re) + 1, y: y + 1 }; // the terminal counts from 1
+  };
+  const chat = at(/note 30/);
+  ui.stdin.write(`\x1b[<64;5;${chat.y}M`); // wheel up over the chat
+  await tick();
+  assert.equal(store.getState().chatScroll, 1);
+  assert.doesNotMatch(frame(ui), /note 30/);
+  assert.match(frame(ui), /↓ 1 newer message/);
+  assert.match(frame(ui), /note 29/);
+  ui.stdin.write(`\x1b[<65;5;${chat.y}M`); // and back down
+  await tick();
+  assert.equal(store.getState().chatScroll, 0);
+  assert.match(frame(ui), /note 30/);
+
+  const pane = at(/ag line 50/);
+  ui.stdin.write(`\x1b[<64;${pane.x};${pane.y}M`); // wheel up over ag's pane
+  await tick();
+  assert.equal(store.getState().members.ag.scroll, 3);
+  assert.equal(store.getState().members.cl.scroll, 0, 'only the pane under the mouse');
+  assert.equal(store.getState().focus, 'cl');
+  ui.stdin.write(`\x1b[<0;${pane.x};${pane.y}M\x1b[<0;${pane.x};${pane.y}m`); // click
+  await tick();
+  assert.equal(store.getState().focus, 'ag');
+  assert.doesNotMatch(frame(ui), /\[<\d/, 'mouse reports never reach the input line');
+
+  ui.stdin.write('\x1b[5;2~'); // Shift+PgUp
+  await tick();
+  assert.equal(store.getState().chatScroll, 3);
+  ui.unmount();
+});
+
+test('/chat shows the whole chat, newest first in view, and scrolls back', async () => {
+  const { hub, ui } = setup({ width: 120, height: 32 });
+  hub.emit({ type: 'message', from: 'cl', to: 'ag', text: `first ${'long '.repeat(60)}end-of-first` });
+  for (let i = 2; i <= 40; i++) hub.emit({ type: 'message', from: 'cl', to: 'ag', text: `note ${i}` });
+  await tick();
+  ui.stdin.write('/chat');
+  await tick();
+  ui.stdin.write('\r');
+  await tick();
+  let f = frame(ui);
+  assert.match(f, /note 40/, 'opens on the newest');
+  assert.match(f, /Enter or Esc to close/);
+  for (let i = 0; i < 6; i++) ui.stdin.write('\x1b[5~'); // PgUp
+  await tick();
+  f = frame(ui);
+  const box = f.slice(0, f.indexOf('Enter or Esc to close')); // the /chat window, not the live chat below it
+  assert.match(box, /end-of-first/, 'a long message is there in full, wrapped');
+  assert.doesNotMatch(box, /note 40/);
+  assert.match(box, /more lines \(↓ or PgDn\)/);
+  ui.unmount();
+});
+
+test('renderApp takes the whole terminal and gives it back', async () => {
+  const { renderApp, MOUSE_ON, MOUSE_OFF } = await import('../src/tui/app.js');
+  const { Writable } = await import('node:stream');
+  let out = '';
+  const stdout = new Writable({ write(c, _e, cb) { out += c; cb(); } });
+  Object.assign(stdout, { isTTY: true, columns: 100, rows: 30 });
+  const hub = new MemoryHub();
+  const engine = { task: 't', rawTeam: TEAM, state: { phase: 'running' }, members: new Map() };
+  const ink = renderApp({ store: createStore(hub, { engine }), engine, actions: {}, cmdCtx: {}, stdout });
+  await tick();
+  assert.ok(out.includes('\x1b[?1049h'), 'the alternate screen: no earlier shell output above');
+  assert.ok(out.includes(MOUSE_ON));
+  ink.unmount();
+  await tick();
+  assert.ok(out.indexOf(MOUSE_OFF) > out.indexOf(MOUSE_ON), 'the mouse is given back');
+  assert.ok(out.includes('\x1b[?1049l'), 'the shell screen comes back');
+  out = '';
+  const plain = renderApp({ store: createStore(new MemoryHub(), { engine }), engine, actions: {}, cmdCtx: {}, stdout, mouse: false });
+  await tick();
+  assert.ok(!out.includes(MOUSE_ON));
+  plain.unmount();
+});
+
 test('permission overlay y calls decidePermission allow', async () => {
   const { hub, ui, calls } = setup();
   hub.emit({ type: 'permission_request', id: 'perm1', member: 'cl', toolName: 'Bash', input: { command: 'rm -rf build' } });

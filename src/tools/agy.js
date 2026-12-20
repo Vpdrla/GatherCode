@@ -5,6 +5,31 @@ import path from 'node:path';
 import { createAgyParser } from './parse-agy.js';
 import { has, agentMd, mergeJson } from './shared.js';
 
+// In a headless run agy refuses whatever would need someone to approve it: commands, and MCP tools,
+// GatherCode's own included. Permission "auto" allows those (with your own rules, deny included, kept);
+// "ask" only GatherCode's bridge; "yolo" skips the checks (your deny rules still apply).
+const RULE_KEYS = ['allow', 'deny', 'ask'];
+const list = (v) => (Array.isArray(v) ? v.filter((r) => typeof r === 'string') : []);
+function sessionRules(permission, ao) {
+  const mine = ao.permissions ?? {};
+  const servers = ao.mcpNames?.length ? ao.mcpNames : ['gathercode'];
+  const ours = permission === 'ask' ? ['mcp(gathercode/*)'] : ['command(*)', 'url(*)', ...servers.map((n) => `mcp(${n}/*)`)];
+  return { allow: [...new Set([...list(mine.allow), ...ours])], deny: list(mine.deny), ask: list(mine.ask) };
+}
+
+// Only the permissions key of the account's agy settings (on your own login, ~/.gemini is the account folder)
+function accountRules({ accountDir, system }) {
+  if (!accountDir) return { allow: [], deny: [], ask: [] };
+  const file = system ? path.join(accountDir, 'antigravity-cli', 'settings.json') : path.join(accountDir, 'home', '.gemini', 'antigravity-cli', 'settings.json');
+  let p = null;
+  try {
+    p = JSON.parse(fs.readFileSync(file, 'utf8'))?.permissions;
+  } catch {
+    /* no settings file, or not JSON */
+  }
+  return Object.fromEntries(RULE_KEYS.map((k) => [k, list(p?.[k])]));
+}
+
 export default {
   id: 'agy',
   label: 'Antigravity',
@@ -46,7 +71,13 @@ export default {
     opt('--model', o.model);
     opt('--effort', o.effort);
     if (o.timeoutMin) opt('--print-timeout', `${o.timeoutMin}m`);
-    if (o.permission === 'yolo' && has(flags, '--dangerously-skip-permissions')) a.push('--dangerously-skip-permissions');
+    if (o.permission === 'yolo') {
+      if (has(flags, '--dangerously-skip-permissions')) a.push('--dangerously-skip-permissions');
+    } else if (has(flags, '--settings')) {
+      // settings for this run only, never saved; they replace the permissions key of settings.json, so
+      // your own rules are carried in
+      a.push('--settings', JSON.stringify({ permissions: sessionRules(o.permission, o.argOpts ?? {}) }));
+    }
     a.push(...(o.extraArgs ?? []));
     return a;
   },
@@ -70,7 +101,7 @@ export default {
       await inj.put(`.agents/agents/gc-${name}.md`, agentMd(`gc-${name}`, def.description, def.prompt));
     }
     if (ctx.skillMd) await inj.put('.agents/skills/gathercode-collab/SKILL.md', ctx.skillMd);
-    return {};
+    return { permissions: accountRules(ctx), mcpNames: [...Object.keys(ctx.mcpServers ?? {}).filter((n) => n !== 'gathercode'), 'gathercode'] };
   },
 
   defineAgentPath: (name) => `.agents/agents/${name}.md`,

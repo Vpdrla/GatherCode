@@ -49,6 +49,25 @@ export function spawnCli(command, args, opts = {}) {
   return spawn(p.file, p.args, p.options);
 }
 
+// What a finished CLI left running (a dev server it started in the background, say): its process group
+// on macOS/Linux, which outlives the CLI itself; on Windows the tree, while the CLI is still there.
+export function killLeftovers(child) {
+  if (!child?.pid) return;
+  if (IS_WIN) {
+    try {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
+    } catch {
+      /* nothing to stop */
+    }
+    return;
+  }
+  try {
+    process.kill(-child.pid, 'SIGTERM');
+  } catch {
+    /* the group is gone already */
+  }
+}
+
 export function killTree(child) {
   if (!child || child.exitCode !== null || child.signalCode) return;
   if (IS_WIN) {

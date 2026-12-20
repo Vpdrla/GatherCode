@@ -233,17 +233,77 @@ export function chatSegments(c, colors = {}) {
 
 export const chatLine = (c) => chatSegments(c).map((s) => s.text).join('');
 
+// The whole chat as text for /chat: every item in full, wrapped to `width`, line breaks kept.
+export function chatHistory(chat, width) {
+  if (!chat.length) return 'No messages yet.';
+  return chat.flatMap((c) => chatLine(c).split(' ⏎ ').flatMap((part, i) => wrapCells(i ? `   ${part}` : part, width, { indent: '   ' }))).join('\n');
+}
+
 // The team chat: each item wraps (up to three rows), newest at the bottom.
-export function ChatPane({ chat, height, width, colors }) {
+// scroll: items hidden below (the wheel over the chat, Shift+PgUp/PgDn); /chat shows all of it.
+export function ChatPane({ chat, height, width, colors, scroll = 0 }) {
   const rows = [];
-  for (let i = chat.length - 1; i >= 0 && rows.length < height; i--) {
+  const below = Math.min(scroll, Math.max(0, chat.length - 1));
+  const room = below ? height - 1 : height;
+  for (let i = chat.length - 1 - below; i >= 0 && rows.length < room; i--) {
     const c = chat[i];
     const wrapped = wrapSegments(chatSegments(c, colors), Math.max(10, width - 1), { maxRows: 3, indent: '   ' });
-    for (let j = wrapped.length - 1; j >= 0 && rows.length < height; j--) rows.unshift({ key: `${c.ts}-${i}-${j}`, parts: wrapped[j] });
+    for (let j = wrapped.length - 1; j >= 0 && rows.length < room; j--) rows.unshift({ key: `${c.ts}-${i}-${j}`, parts: wrapped[j] });
   }
+  if (below) rows.push({ key: 'below', parts: [{ text: fitCells(`↓ ${below} newer message${below === 1 ? '' : 's'} · scroll down or Shift+PgDn · /chat shows everything`, width - 1), color: 'cyan' }] });
   return html`<${Box} flexDirection="column" width=${width} height=${height}>
     ${rows.map((r) => html`<${Text} key=${r.key} wrap="truncate-end">${r.parts.map((s, j) => html`<${Text} key=${j} color=${s.color} bold=${!!s.bold}>${s.text}</${Text}>`)}</${Text}>`)}
   </${Box}>`;
+}
+
+// The bottom line: a spinner that keeps turning while anyone is working, who is working on what and
+// for how long, and who has shown nothing for a while (a member can be busy, or stuck).
+export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+const QUIET_MS = 120_000;
+export function elapsed(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+const IDLE_LINE = { awaiting_approval: ['Waiting for you to approve the plan (Enter)', 'yellow'], paused: ['Waiting for usage to come back', 'magenta'], done: ['Done', 'green'], error: ['Stopped with an error', 'red'], stopped: ['Stopped', 'gray'] };
+
+export function activityLine(state, now, frame, width) {
+  const busy = Object.values(state.members ?? {}).filter((m) => m.status === 'running').sort((a, b) => (a.turnStartedAt ?? now) - (b.turnStartedAt ?? now));
+  if (!busy.length) {
+    const [text, color] = IDLE_LINE[state.phase] ?? (['running', 'finishing', 'planning', 'kickoff'].includes(state.phase) ? ['Waiting for the next step', 'gray'] : []);
+    return text ? [{ text: fitCells(`○ ${text}`, width), color }] : [];
+  }
+  const colors = state.colors ?? {};
+  const spin = { text: SPINNER[frame % SPINNER.length], color: 'cyan' };
+  const doing = (m) => (m.currentLabel === 'work' && m.currentTasks?.length ? `working on ${m.currentTasks.join(',')}` : labelText(m.currentLabel) || 'working');
+  const quiet = (m) => (m.lastOutputAt && now - m.lastOutputAt >= QUIET_MS ? now - m.lastOutputAt : 0);
+  // fullest form that fits: what each one is doing, then only names and times, then a count
+  const forms = [
+    (m) => [{ text: m.name, color: colors[m.name], bold: true }, { text: ` ${doing(m)} ${elapsed(now - (m.turnStartedAt ?? now))}` }, ...(quiet(m) ? [{ text: `, no output for ${elapsed(quiet(m))}`, color: 'yellow' }] : [])],
+    (m) => [{ text: m.name, color: colors[m.name], bold: true }, { text: ` ${elapsed(now - (m.turnStartedAt ?? now))}` }, ...(quiet(m) ? [{ text: ' (quiet)', color: 'yellow' }] : [])],
+  ];
+  for (const form of forms) {
+    const segs = [spin, { text: ' ' }, ...busy.flatMap((m, i) => [...(i ? [{ text: '  ·  ' }] : []), ...form(m)])];
+    if (cells(segs.map((x) => x.text).join('')) <= width) return segs;
+  }
+  const first = busy[0];
+  return [spin, { text: fitCells(` ${busy.length} working · ${first.name} ${elapsed(now - (first.turnStartedAt ?? now))}`, width - 1) }];
+}
+
+// Only this line redraws on the spinner's clock, and only while someone is working.
+export function ActivityLine({ state, width }) {
+  const [, setTick] = React.useState(0);
+  const busy = Object.values(state.members ?? {}).some((m) => m.status === 'running');
+  React.useEffect(() => {
+    if (!busy) return undefined;
+    const id = setInterval(() => setTick((n) => n + 1), 120);
+    return () => clearInterval(id);
+  }, [busy]);
+  const now = Date.now();
+  const segs = activityLine(state, now, Math.floor(now / 120), width);
+  return html`<${Box} width=${width} height=${1}><${Text} wrap="truncate-end">${segs.map((x, i) => html`<${Text} key=${i} color=${x.color} bold=${!!x.bold}>${x.text}</${Text}>`)}</${Text}></${Box}>`;
 }
 
 export function InputLine({ value, hint, width }) {
@@ -350,16 +410,16 @@ export function gridColumns(n, width, height) {
 }
 
 // Every member in its own colored pane, ordered by tool (Claude, Antigravity, Codex, OpenCode).
-export function TeamView({ state, width, height }) {
-  const names = paneOrder(state.order, state.members);
-  if (!names.length) return html`<${MemberPane} member=${null} width=${width} height=${height} />`;
+// Where each member's pane goes in the team view: { visible, hidden, cols, paneH, widths, rects }, rects
+// as { name, x, y, w, h } from the view's top-left (also used to find the pane under the mouse).
+export function teamLayout(names, focus, width, height) {
   const cols = gridColumns(names.length, width, height);
   const maxRows = Math.max(1, Math.floor(height / MIN_PANE_H));
   let visible = names;
   if (Math.ceil(names.length / cols) > maxRows) {
     // not enough room: show the rows around the selected member
     const per = cols * (maxRows - (maxRows > 1 ? 1 : 0)) || cols;
-    const row = Math.floor(Math.max(0, names.indexOf(state.focus)) / cols);
+    const row = Math.floor(Math.max(0, names.indexOf(focus)) / cols);
     const start = Math.min(row * cols, Math.max(0, Math.ceil((names.length - per) / cols) * cols));
     visible = names.slice(start, start + per);
   }
@@ -367,6 +427,17 @@ export function TeamView({ state, width, height }) {
   const rows = Math.ceil(visible.length / cols);
   const paneH = Math.max(MIN_PANE_H, Math.floor((height - (hidden ? 1 : 0)) / rows));
   const widths = Array.from({ length: cols }, (_, i) => Math.floor(width / cols) + (i < width % cols ? 1 : 0));
+  const rects = visible.map((name, k) => {
+    const c = k % cols;
+    return { name, x: widths.slice(0, c).reduce((a, b) => a + b, 0), y: Math.floor(k / cols) * paneH, w: widths[c], h: paneH };
+  });
+  return { visible, hidden, cols, paneH, widths, rects };
+}
+
+export function TeamView({ state, width, height }) {
+  const names = paneOrder(state.order, state.members);
+  if (!names.length) return html`<${MemberPane} member=${null} width=${width} height=${height} />`;
+  const { visible, hidden, cols, paneH, widths } = teamLayout(names, state.focus, width, height);
   const chunks = [];
   for (let i = 0; i < visible.length; i += cols) chunks.push(visible.slice(i, i + cols));
   return html`<${Box} flexDirection="column" width=${width}>

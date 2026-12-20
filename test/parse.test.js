@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createClaudeParser } from '../src/tools/parse-claude.js';
 import { createAgyParser } from '../src/tools/parse-agy.js';
 
@@ -64,8 +65,8 @@ test('agy parser streams text deltas', () => {
   ]);
   assert.deepEqual(ev, [
     { type: 'init', sessionId: null, model: 'pro', tools: ['run_command'] },
-    { type: 'text', text: 'Hel' },
-    { type: 'text', text: 'lo' },
+    { type: 'text', text: 'Hel', delta: true },
+    { type: 'text', text: 'lo', delta: true },
   ]);
 });
 
@@ -105,12 +106,54 @@ test('agy parser reads nested payload shape', () => {
     { event: 'result', payload: { conversation_id: 'c2', status: 'SUCCESS', response: 'end', usage: { input_tokens: 10, output_tokens: 5, cache_read_tokens: 2 } } },
   ]);
   assert.deepEqual(ev, [
-    { type: 'text', text: 'hi' },
+    { type: 'text', text: 'hi', delta: true },
     { type: 'result', ok: true, text: 'end', sessionId: 'c2', usage: { input: 12, output: 5, costUsd: 0 } },
   ]);
   const bad = createAgyParser()({ event: 'result', status: 'ERROR', error: 'quota', conversation_id: 'c3' });
   assert.equal(bad[0].ok, false);
   assert.equal(bad[0].text, 'quota');
+});
+
+// Real agy 1.6.1 output (stream-json in and out): each event's fields sit under its name,
+// {"event":"result","result":{…}}. Captured from turns run through GatherCode's adapter.
+const agyFixture = (name) => readFileSync(new URL(`./fixtures/${name}.jsonl`, import.meta.url), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+
+test('agy 1.6.1: a turn that calls a GatherCode MCP tool', () => {
+  const ev = feed(createAgyParser(), agyFixture('agy-turn-mcp'));
+  assert.deepEqual(ev[0], { type: 'init', sessionId: '07f068f1-fb63-485c-9841-96a8850bd634', model: '', tools: ev[0].tools });
+  assert.ok(ev[0].tools.length > 0);
+  assert.deepEqual(ev.filter((e) => e.type === 'text').map((e) => [e.text, !!e.delta]), [['Checking.', true], ['\n', true], ['All done here.\n', true]]);
+  const tool = ev.find((e) => e.type === 'tool');
+  assert.equal(tool.name, 'mcp__gathercode__whoami', 'call_mcp_tool is shown as the MCP tool it calls');
+  assert.deepEqual(tool.input, {});
+  const done = ev.find((e) => e.type === 'tool_result');
+  assert.equal(done.ok, true);
+  assert.match(done.output, /You are tester/);
+  const r = ev.at(-1);
+  assert.deepEqual([r.type, r.ok, r.text, r.sessionId], ['result', true, 'Checking.\nAll done here.\n', '07f068f1-fb63-485c-9841-96a8850bd634']);
+  assert.deepEqual(r.usage, { input: 200, output: 40, costUsd: 0 });
+});
+
+test('agy 1.6.1: a tool step that ends in ERROR, and actions agy refused', () => {
+  const ev = feed(createAgyParser(), agyFixture('agy-turn-denied'));
+  const done = ev.find((e) => e.type === 'tool_result');
+  assert.equal(done.ok, false);
+  assert.match(done.output, /user denied permission for mcp\(gathercode\/whoami\)/);
+  const denied = ev.find((e) => e.type === 'error');
+  assert.match(denied.text, /Antigravity refused: mcp/);
+  assert.equal(ev.at(-1).ok, true, 'the turn itself succeeded');
+});
+
+test('agy 1.6.1: a resumed conversation counts only this turn\'s tokens', () => {
+  const ev = feed(createAgyParser(), agyFixture('agy-turn-resumed'));
+  const r = ev.at(-1);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.usage, { input: 100, output: 20, costUsd: 0 }, 'the result event sums the whole conversation (200/40)');
+});
+
+test('agy: a failed result carries the error text', () => {
+  const [r] = createAgyParser()({ event: 'result', result: { conversation_id: '', status: 'ERROR', response: '', error: 'authentication failed or timed out', usage: { input_tokens: 0, output_tokens: 0 }, finished_reason: 'error' } });
+  assert.deepEqual([r.ok, r.text], [false, 'authentication failed or timed out']);
 });
 
 import { createCodexParser } from '../src/tools/parse-codex.js';
