@@ -301,7 +301,8 @@ export const MOUSE_OFF = '\x1b[?1000l\x1b[?1006l';
 
 export function renderApp({ store, engine, actions, cmdCtx, stdout = process.stdout, stdin, mouse = true, fullscreen = true }) {
   const tty = !!stdout.isTTY;
-  const ink = render(html`<${App} store=${store} engine=${engine} actions=${actions} cmdCtx=${cmdCtx} />`, { exitOnCtrlC: false, patchConsole: true, alternateScreen: fullscreen && tty, stdout, ...(stdin ? { stdin } : {}) });
+  // interactive: the UI runs only on a terminal, so a CI variable set in your shell does not change how it draws
+  const ink = render(html`<${App} store=${store} engine=${engine} actions=${actions} cmdCtx=${cmdCtx} />`, { exitOnCtrlC: false, patchConsole: true, interactive: tty, alternateScreen: fullscreen && tty, stdout, ...(stdin ? { stdin } : {}) });
   if (!(mouse && tty)) return ink;
   stdout.write(MOUSE_ON);
   // a crash or process.exit must not leave the terminal reporting the mouse
