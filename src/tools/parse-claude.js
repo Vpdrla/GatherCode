@@ -1,7 +1,8 @@
-// Claude Code `-p --output-format stream-json --verbose` → normalized events.
+// Claude Code `-p --output-format stream-json --verbose` → normalized events. Qwen Code and Amp write
+// the same stream (Amp's subagent tool is Task too).
 import { clip } from './common.js';
 
-const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
+const SUBAGENT_TOOLS = new Set(['Agent', 'Task', 'agent', 'task']);
 
 function resultText(content) {
   if (typeof content === 'string') return content;
@@ -66,7 +67,8 @@ export function createClaudeParser() {
         return [{
           type: 'result',
           ok: !obj.is_error && obj.subtype === 'success',
-          text: obj.result ?? '',
+          // Qwen Code and Amp use this format too; their failures carry `error` (an object or a string)
+          text: obj.result ?? (typeof obj.error === 'string' ? obj.error : obj.error?.message) ?? '',
           sessionId: obj.session_id ?? null,
           usage: {
             input: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),

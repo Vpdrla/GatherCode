@@ -3,6 +3,7 @@ import React from 'react';
 import htm from 'htm';
 import { Box, Text } from 'ink';
 import { paneOrder, toolLabel } from './colors.js';
+import { cells, fitCells, wrapCells, wrapSegments } from './text.js';
 
 export const html = htm.bind(React.createElement);
 
@@ -100,9 +101,14 @@ const collapseJson = (t) => String(t).replace(/```(?:json|JSON)?\n([\s\S]*?)```/
 const COMPACT_SKIP = new Set(['thinking', 'tool_result', 'turn']);
 function compactLines(lines, hide) {
   const out = [];
-  for (const l of lines) {
+  for (let l of lines) {
     if (COMPACT_SKIP.has(l.kind) || (hide && l.kind === 'error' && String(l.text).trim() === hide)) continue;
     if (l.kind === 'text' && /^```(?:json|JSON)?\n[\s\S]*```$/.test(String(l.text).trim())) continue; // answers meant for GatherCode
+    if (l.kind === 'text' && /```/.test(l.text)) {
+      const rest = String(l.text).replace(/```(?:json|JSON)?\n?[\s\S]*?(```|$)/g, '').trim();
+      if (!rest) continue;
+      l = { ...l, text: rest };
+    }
     const prev = out[out.length - 1];
     if (prev && prev.kind === l.kind && prev.text === l.text) out[out.length - 1] = { ...prev, times: (prev.times ?? 1) + 1 };
     else out.push(l);
@@ -110,13 +116,17 @@ function compactLines(lines, hide) {
   return out;
 }
 
-export function displayRows(lines, max, scroll = 0, { compact = false, hide = '' } = {}) {
+// Member lines as display rows of at most `width` cells (newest last). compact: see compactLines; a
+// tool line takes at most two rows there, what the member says as many as it needs.
+export function displayRows(lines, max, scroll = 0, { compact = false, hide = '', width = 0 } = {}) {
   const rows = [];
   if (compact) lines = compactLines(lines, String(hide).trim());
   for (let i = lines.length - 1; i >= 0 && rows.length < max + scroll; i--) {
     const l = lines[i];
     const parts = (lineText(l) + (l.times ? ` (×${l.times})` : '')).split('\n');
-    for (let j = parts.length - 1; j >= 0 && rows.length < max + scroll; j--) rows.unshift({ key: `${i}.${j}`, text: parts[j], style: LINE_STYLE[l.kind] ?? {} });
+    const tool = l.kind === 'tool' || l.kind === 'tool_result' || l.kind === 'subagent';
+    const wrapped = width > 0 ? parts.flatMap((p) => (p ? wrapCells(p, width, { maxRows: compact && tool ? 2 : Infinity, indent: tool ? '    ' : l.sub ? '  │ ' : '' }) : [''])) : parts;
+    for (let j = wrapped.length - 1; j >= 0 && rows.length < max + scroll; j--) rows.unshift({ key: `${i}.${j}`, text: wrapped[j], style: LINE_STYLE[l.kind] ?? {} });
   }
   return scroll ? rows.slice(0, max) : rows.slice(-max);
 }
@@ -125,88 +135,114 @@ export function paneStyle(member, color, focused) {
   return { borderColor: member?.status === 'failed' ? 'red' : color ?? 'gray', borderStyle: focused ? 'double' : 'round' };
 }
 
-// Text cut into lines of at most `w` characters (at spaces where it can), no more than `max` lines.
+// Text cut into lines of at most `w` cells (at spaces where it can), no more than `max` lines.
 export function wrapText(text, w, max) {
-  const out = [];
-  let rest = String(text ?? '').replace(/\s+/g, ' ').trim();
-  while (rest && out.length < max) {
-    if (rest.length <= w) {
-      out.push(rest);
-      rest = '';
-      break;
-    }
-    const cut = rest.lastIndexOf(' ', w) > w / 2 ? rest.lastIndexOf(' ', w) : w;
-    out.push(rest.slice(0, cut));
-    rest = rest.slice(cut).trimStart();
-  }
-  if (rest && out.length) out[out.length - 1] = `${out[out.length - 1].slice(0, Math.max(0, w - 1))}…`;
-  return out;
+  return wrapCells(String(text ?? '').replace(/\s+/g, ' ').trim(), w, { maxRows: max });
+}
+
+// A pane's top line in `width` cells: name and ★ always, then what it is doing, then (dimmed) the tool
+// and account while they fit.
+export function paneHeader({ name, isLead, statusText, tail, width }) {
+  const head = `${name}${isLead ? ' ★' : ''}`;
+  const room = Math.max(0, width - cells(head));
+  const status = fitCells(` ${statusText}`, room);
+  const rest = room - cells(status);
+  // tail: one string, or a list from fullest to shortest; the first that fits is shown
+  const forms = (Array.isArray(tail) ? tail : [tail]).filter(Boolean).map((t) => `  ${t}`);
+  const t = forms.find((f) => cells(f) <= rest) ?? '';
+  return { head: fitCells(head, width), status, tail: t };
 }
 
 export function MemberPane({ member, height, width, isLead, color, focused = false, compact = false }) {
   if (!member) return html`<${Box} width=${width} height=${height}><${Text} dimColor>(no team members)</${Text}></${Box}>`;
   const st = STATUS[member.status] ?? STATUS.idle;
-  const failed = member.status === 'failed' ? wrapText(member.failedReason || 'failed', Math.max(10, width - 4), compact ? 3 : 4) : [];
-  const rows = displayRows(member.lines, Math.max(1, height - 3 - failed.length), member.scroll, { compact, hide: member.failedReason });
+  const inner = Math.max(4, width - 4); // borders and padding
+  const failed = member.status === 'failed' ? wrapText(member.failedReason || 'failed', inner, compact ? 4 : 6) : [];
+  const rows = displayRows(member.lines, Math.max(1, height - 3 - failed.length), member.scroll, { compact, hide: member.failedReason, width: inner });
   const u = member.usage ?? {};
   const tasks = member.currentTasks?.join(',');
   const doing = member.status === 'running' && member.currentLabel ? (member.currentLabel === 'work' && tasks ? `working on ${tasks}` : labelText(member.currentLabel)) : '';
-  const head = `${member.name}${isLead ? ' ★' : ''}`;
-  const status = ` ${st.icon} ${doing || st.label}${member.status === 'exhausted' && member.resetAt ? ` until ${hhmm(member.resetAt)}` : ''}`;
-  const tail = `  ${toolLabel(member.tool)}${member.model ? `/${member.model}` : ''} @${member.account ?? '-'}${u.input ? ` · ${Math.round((u.input + u.output) / 1000)}k tok` : ''}${member.scroll ? ` · ↑${member.scroll}` : ''}`;
+  const statusText = `${st.icon} ${doing || st.label}${member.status === 'exhausted' && member.resetAt ? ` until ${hhmm(member.resetAt)}` : ''}`;
+  const tok = u.input ? ` · ${Math.round((u.input + u.output) / 1000)}k tok` : '';
+  const up = member.scroll ? ` · ↑${member.scroll}` : '';
+  const acct = `@${member.account ?? '-'}`;
+  // roles only when one member is shown large; the small panes stay short (the board lists them before a plan)
+  const roles = !compact && Array.isArray(member.roles) && member.roles.length ? `${member.roles.join(', ')} · ` : '';
+  const full = `${toolLabel(member.tool)}${member.model ? `/${member.model}` : ''} ${acct}${tok}${up}`;
+  const tail = [`${roles}${full}`, full, `${roles}${toolLabel(member.tool)} ${acct}${up}`, `${toolLabel(member.tool)} ${acct}${up}`, `${acct}${up}`, up.trim()];
+  const h = paneHeader({ name: member.name, isLead, statusText, tail, width: inner });
   return html`<${Box} flexDirection="column" width=${width} height=${height} paddingX=${1} ...${paneStyle(member, color, focused)}>
-    <${Text} wrap="truncate-end"><${Text} bold color=${color}>${head}</${Text}><${Text} color=${st.color}>${status}</${Text}><${Text} dimColor>${tail}</${Text}></${Text}>
+    <${Text} wrap="truncate-end"><${Text} bold color=${color}>${h.head}</${Text}><${Text} color=${st.color}>${h.status}</${Text}><${Text} dimColor>${h.tail}</${Text}></${Text}>
     ${failed.map((t, i) => html`<${Text} key=${`f${i}`} color="red" wrap="truncate-end">${t}</${Text}>`)}
     ${rows.map((r) => html`<${Text} key=${r.key} wrap="truncate-end" ...${r.style}>${r.text || ' '}</${Text}>`)}
   </${Box}>`;
 }
 
-export function BoardPane({ board, height, width, members, colors }) {
+export function BoardPane({ board, height, width, members, colors, lead = null }) {
+  const inner = Math.max(4, width - 4);
   const rows = [];
+  // before there is a plan, the board shows who is on the team and what each one does
+  if (!board.tasks.length && members) {
+    rows.push({ key: 'team', parts: [{ text: 'Team', bold: true }] });
+    for (const m of Object.values(members)) {
+      const roles = Array.isArray(m.roles) && m.roles.length ? m.roles.join(', ') : 'auto (the lead decides)';
+      const segs = [{ text: `${m.name}${m.name === lead ? ' ★' : ''}`, color: colors?.[m.name], bold: true }, { text: ` ${toolLabel(m.tool)}: `, dim: true }, { text: roles }];
+      wrapSegments(segs, inner, { maxRows: 2, indent: '  ' }).forEach((parts, i) => rows.push({ key: `m-${m.name}.${i}`, parts }));
+    }
+    rows.push({ key: 'how', parts: [{ text: fitCells('/role give <member> <roles> to change', inner), dim: true }] });
+  }
   const byStage = [...board.stages.map((s) => ({ name: s.name, tasks: board.tasks.filter((t) => t.stage === s.id) })), { name: 'Other', tasks: board.tasks.filter((t) => !board.stages.some((s) => s.id === t.stage)) }].filter((g) => g.tasks.length);
   for (const g of byStage) {
-    rows.push({ key: `s-${g.name}`, text: g.name, bold: true });
+    rows.push({ key: `s-${g.name}`, parts: [{ text: fitCells(g.name, inner), bold: true }] });
     for (const t of g.tasks) {
       const [icon, color] = TASK[t.status] ?? TASK.pending;
       const owner = members?.[t.owner];
       const away = owner && (owner.status === 'exhausted' || owner.status === 'failed') ? '!' : '';
-      rows.push({ key: t.id, parts: [{ text: ` ${icon} ${t.id} ${t.title} `, color }, { text: `(${t.owner}${away})`, color: colors?.[t.owner] }, { text: t.depends_on?.length ? ` ← ${t.depends_on.join(',')}` : '', dim: true }] });
+      // a task's title wraps under itself; the owner and what it waits for follow
+      const segs = [{ text: `${icon} ${t.id} `, color }, { text: `${t.title} `, color }, { text: `(${t.owner}${away})`, color: colors?.[t.owner] }, { text: t.depends_on?.length ? ` ← ${t.depends_on.join(',')}` : '', dim: true }];
+      wrapSegments(segs, inner, { maxRows: 3, indent: '    ' }).forEach((parts, i) => rows.push({ key: `${t.id}.${i}`, parts }));
     }
   }
   const pending = board.proposals.filter((p) => p.status === 'pending');
-  if (pending.length) rows.push({ key: 'props', text: `⚑ ${pending.length} pending proposal${pending.length === 1 ? '' : 's'}`, color: 'yellow' });
-  if (board.dissent?.length) rows.push({ key: 'dissent', text: `Dissent: ${board.dissent.map((d) => d.member).join(', ')}`, color: 'yellow' });
+  if (pending.length) rows.push({ key: 'props', parts: [{ text: `⚑ ${pending.length} pending proposal${pending.length === 1 ? '' : 's'}`, color: 'yellow' }] });
+  if (board.dissent?.length) wrapSegments([{ text: `Dissent: ${board.dissent.map((d) => d.member).join(', ')}`, color: 'yellow' }], inner).forEach((parts, i) => rows.push({ key: `dissent${i}`, parts }));
   const max = Math.max(1, height - 3);
-  const shown = rows.length > max ? [...rows.slice(0, max - 1), { key: 'more', text: `… ${rows.length - max + 1} more (/plan)`, dim: true }] : rows;
+  const shown = rows.length > max ? [...rows.slice(0, max - 1), { key: 'more', parts: [{ text: `… ${rows.length - max + 1} more rows (/plan)`, dim: true }] }] : rows;
+  const done = board.tasks.filter((t) => t.status === 'done').length;
   return html`<${Box} flexDirection="column" width=${width} height=${height} borderStyle="round" borderColor="gray" paddingX=${1}>
-    <${Text} bold>Board${board.tasks.length ? '' : ' (no plan yet)'}</${Text}>
-    ${shown.map((r) =>
-      r.parts
-        ? html`<${Text} key=${r.key} wrap="truncate-end">${r.parts.map((p, i) => html`<${Text} key=${i} color=${p.color} dimColor=${!!p.dim}>${p.text}</${Text}>`)}</${Text}>`
-        : html`<${Text} key=${r.key} wrap="truncate-end" bold=${!!r.bold} color=${r.color} dimColor=${!!r.dim}>${r.text}</${Text}>`,
-    )}
+    <${Text} bold wrap="truncate-end">${board.tasks.length ? `Board · ${done}/${board.tasks.length} done` : 'Board (no plan yet)'}</${Text}>
+    ${shown.map((r) => html`<${Text} key=${r.key} wrap="truncate-end">${r.parts.map((p, i) => html`<${Text} key=${i} color=${p.color} bold=${!!p.bold} dimColor=${!!p.dim}>${p.text}</${Text}>`)}</${Text}>`)}
   </${Box}>`;
 }
 
-const CHAT_STYLE = { notice: 'yellow', message: 'white', user: 'green', plan: 'cyan', proposal: 'yellow', question: 'magenta', kickoff: 'gray', progress: 'gray' };
+const CHAT_STYLE = { notice: 'yellow', message: 'white', user: 'green', plan: 'cyan', proposal: 'yellow', question: 'magenta', kickoff: 'white', progress: 'gray' };
 
 // One chat item as colored pieces: who said it is drawn in that member's color.
 export function chatSegments(c, colors = {}) {
-  const who = (n) => ({ text: n === 'user' ? 'you' : n === 'lead' ? 'lead' : n === 'all' ? 'all' : n ?? '', color: n === 'user' ? 'green' : colors[n], bold: true });
+  const who = (n) => ({ text: n === 'user' ? 'you' : n ?? '', color: n === 'user' ? 'green' : colors[n], bold: true });
   const body = (t, color) => ({ text: String(t ?? '').replace(/\s*\n\s*/g, ' ⏎ '), color });
   if (c.kind === 'notice') return [body(`${c.level === 'error' ? '✗' : c.level === 'warn' ? '⚠' : '·'} ${c.text}`, c.level === 'error' ? 'red' : c.level === 'warn' ? 'yellow' : 'gray')];
   if (c.kind === 'message') return [who(c.from), { text: ' → ' }, who(c.to), { text: ': ' }, body(c.text)];
   if (c.kind === 'user') return [who('user'), { text: ' → ' }, who(c.to === 'lead' ? 'lead' : c.to), { text: ': ' }, body(c.text, 'green')];
   if (c.kind === 'question') return [{ text: '? ', color: 'magenta' }, who(c.from), { text: ' asks: ', color: 'magenta' }, body(c.text, 'magenta')];
-  return [who(c.from), { text: ': ' }, body(c.text, CHAT_STYLE[c.kind])];
+  // the planning talk reads as a conversation: who → whom
+  const color = c.verdict === 'object' ? 'yellow' : c.verdict === 'agree' ? 'white' : CHAT_STYLE[c.kind];
+  if (c.to) return [who(c.from), { text: ' → ' }, who(c.to), { text: ': ' }, body(c.text, color)];
+  return [who(c.from), { text: ': ' }, body(c.text, color)];
 }
 
 export const chatLine = (c) => chatSegments(c).map((s) => s.text).join('');
 
+// The team chat: each item wraps (up to three rows), newest at the bottom.
 export function ChatPane({ chat, height, width, colors }) {
-  const items = chat.slice(-Math.max(1, height));
+  const rows = [];
+  for (let i = chat.length - 1; i >= 0 && rows.length < height; i--) {
+    const c = chat[i];
+    const wrapped = wrapSegments(chatSegments(c, colors), Math.max(10, width - 1), { maxRows: 3, indent: '   ' });
+    for (let j = wrapped.length - 1; j >= 0 && rows.length < height; j--) rows.unshift({ key: `${c.ts}-${i}-${j}`, parts: wrapped[j] });
+  }
   return html`<${Box} flexDirection="column" width=${width} height=${height}>
-    ${items.map((c, i) => html`<${Text} key=${`${c.ts}-${i}`} wrap="truncate-end">${chatSegments(c, colors).map((s, j) => html`<${Text} key=${j} color=${s.color} bold=${!!s.bold}>${s.text}</${Text}>`)}</${Text}>`)}
+    ${rows.map((r) => html`<${Text} key=${r.key} wrap="truncate-end">${r.parts.map((s, j) => html`<${Text} key=${j} color=${s.color} bold=${!!s.bold}>${s.text}</${Text}>`)}</${Text}>`)}
   </${Box}>`;
 }
 
@@ -220,14 +256,16 @@ export function InputLine({ value, hint, width }) {
 }
 
 // What can come next while typing / or @: Tab (or Enter) takes the highlighted one.
-export function SuggestBox({ items, selected = 0, width }) {
+export function SuggestBox({ items, selected = 0, more = 0, width }) {
   if (!items?.length) return null;
-  const w = Math.min(Math.max(...items.map((x) => x.label.length)) + 2, Math.floor(width * 0.6));
+  const w = Math.min(Math.max(...items.map((x) => cells(x.label))) + 2, Math.floor(width * 0.6));
   return html`<${Box} flexDirection="column" width=${width}>
     ${items.map((x, i) => {
       const on = i === selected && x.insert != null;
-      return html`<${Text} key=${i} wrap="truncate-end"><${Text} color=${on ? 'cyan' : x.insert == null ? 'gray' : undefined} bold=${on}>${on ? '› ' : '  '}${x.label.padEnd(w)}</${Text}><${Text} dimColor>${x.hint ?? ''}</${Text}></${Text}>`;
+      const label = fitCells(x.label, w - 1);
+      return html`<${Text} key=${i} wrap="truncate-end"><${Text} color=${on ? 'cyan' : x.insert == null ? 'gray' : undefined} bold=${on}>${on ? '› ' : '  '}${label}${' '.repeat(Math.max(1, w - cells(label)))}</${Text}><${Text} dimColor>${x.hint ?? ''}</${Text}></${Text}>`;
     })}
+    ${more ? html`<${Text} dimColor>  … ${more} more: keep typing, or ↑↓</${Text}>` : null}
   </${Box}>`;
 }
 
@@ -293,12 +331,29 @@ export function FinalBanner({ final, width }) {
 
 const MIN_PANE_W = 30;
 const MIN_PANE_H = 5;
+const GOOD_PANE_H = 9; // enough rows to follow a member
+
+// How many columns of panes: as few as keep every pane at least GOOD_PANE_H rows tall (wide panes cut
+// less), never narrower than MIN_PANE_W, and no half-empty last row when another count avoids it.
+export function gridColumns(n, width, height) {
+  const most = Math.max(1, Math.min(n, Math.floor(width / MIN_PANE_W)));
+  let pick = most;
+  for (let c = 1; c <= most; c++) {
+    if (Math.floor(height / Math.ceil(n / c)) >= GOOD_PANE_H) {
+      pick = c;
+      break;
+    }
+  }
+  // 3 members in 2 columns leaves a hole: use 3 columns if they are still wide enough (or 1 if tall enough)
+  if (n % pick && pick < most && Math.floor(width / (pick + 1)) >= 44 && n % (pick + 1) === 0) pick += 1;
+  return pick;
+}
 
 // Every member in its own colored pane, ordered by tool (Claude, Antigravity, Codex, OpenCode).
 export function TeamView({ state, width, height }) {
   const names = paneOrder(state.order, state.members);
   if (!names.length) return html`<${MemberPane} member=${null} width=${width} height=${height} />`;
-  const cols = Math.max(1, Math.min(names.length, Math.floor(width / MIN_PANE_W)));
+  const cols = gridColumns(names.length, width, height);
   const maxRows = Math.max(1, Math.floor(height / MIN_PANE_H));
   let visible = names;
   if (Math.ceil(names.length / cols) > maxRows) {

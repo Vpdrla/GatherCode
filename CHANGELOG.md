@@ -15,17 +15,35 @@ All notable changes to this project are documented here. The format follows
   A task given on the command line now waits until you press Enter; Esc quits.
 - On your own Claude Code login, a project you have not trusted also lost your user-level MCP servers
   (`--strict-mcp-config`). They are now passed in.
+- Team changes made in the UI (`/role give`, `/team set`) were lost by the next command and never reached the
+  running team or the screen. They now stick, apply from each member's next turn and show right away.
+- A word that ended exactly at a pane's edge was moved to the next row.
 
 ### Changed
 - A calmer screen: the small panes show what members say, the tools they use and errors, with repeats shown once;
   `Ctrl+G` still shows every line. Pane headers say what a member is doing in words, and a failed member's reason
   is shown in full. The header and member bar are shorter.
 - A failing member warns once, not on every retry.
+- Text wraps inside panes, the board and the chat instead of being cut off with `…`, measured in terminal columns
+  (wide characters count as two). Pane headers always fit on one line, dropping the tool before the account.
+  Panes are laid out in as few columns as keep each one tall enough, and the board is wider.
+- With `planning: "auto"`, teammates now talk over every plan with the lead, not only large ones (one round in
+  parallel when everyone agrees).
+- A new team (no `team.json`, `gathercode team init`, the setup wizard) gives members starter roles instead of
+  `auto`: design and review for the first, then build, testing and so on.
 
 ### Added
+- Four more CLIs as team members: Gemini CLI, Qwen Code, GitHub Copilot CLI and Amp. Each has its own
+  accounts, colors, skill folder, MCP bridge and project-trust handling, and is tested against output these CLIs
+  really produce.
 - Suggestions while typing `/` or `@`: commands, subcommands and member, role, tool and account names
   (`Tab` or `Enter` takes one).
 - In the UI: `/role give`, `/role edit` (opens your editor), `/trust`, `/doctor` and `/skills`; long output scrolls.
+- The planning talk is shown in the team chat as a conversation: the lead's draft and why, each teammate's answer to
+  the lead, and the lead's revision naming whose suggestions it took. Teammates see the previous round's comments.
+- Built-in roles `frontend`, `backend` and `devops`. Before a plan exists, the board lists the team and each
+  member's roles.
+- Typing `/` lists every command; `↑` `↓` scroll through them.
 
 ## [0.1.0] - 2026-12-19
 

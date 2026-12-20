@@ -3,8 +3,8 @@
 [![CI](https://github.com/Vpdrla/GatherCode/actions/workflows/ci.yml/badge.svg)](https://github.com/Vpdrla/GatherCode/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-GatherCode runs a team of AI coding agents (Claude Code, Antigravity, Codex and OpenCode) on one task, from a
-single terminal, using the accounts you have. The agents talk to each other, agree on a plan, split up the work and
+GatherCode runs a team of AI coding agents (Claude Code, Antigravity, Codex, OpenCode, Gemini CLI, Qwen Code,
+Copilot CLI and Amp) on one task, from a single terminal, using the accounts you have. The agents talk to each other, agree on a plan, split up the work and
 run in parallel. If one account runs out of usage, that agent moves to the next account on its list and picks up
 the same conversation.
 
@@ -16,9 +16,9 @@ What you get:
 - Give each member one or more roles, or set `auto` and let those members divide the work between themselves.
 - The flow is kickoff, lead election, planning, your approval, then the work itself. Any member can propose a
   change along the way and the lead decides. Members message each other directly and ask each other for reviews.
-- Members are the real CLIs (`claude`, `agy`, `codex`, `opencode`), so subagents, MCP servers, web search and the
+- Members are the real CLIs (`claude`, `agy`, `codex`, `opencode`, `gemini`, `qwen`, `copilot`, `amp`), so subagents, MCP servers, web search and the
   rest of each tool's features keep working. `/attach` opens a member's CLI if you want to talk to it yourself.
-- The `SKILL.md` skills you already use in any of the four tools, plus the skills from the Claude Code plugins you
+- The `SKILL.md` skills you already use in any of these tools, plus the skills from the Claude Code plugins you
   have installed, are available to every member.
 - In a git repository each member works in its own worktree and branch. A member's work is merged in before
   anything that depends on it starts, and everything ends up on `gathercode/<session>/integration`.
@@ -34,8 +34,22 @@ What you get:
 | Antigravity | see [antigravity.google/docs/cli/install](https://antigravity.google/docs/cli/install) | `HOME` per account (see the macOS/Windows note below) |
 | Codex | `npm install -g @openai/codex` ([repo](https://github.com/openai/codex)) | `CODEX_HOME` per account |
 | OpenCode | `npm install -g opencode-ai` ([docs](https://opencode.ai/docs)) | `XDG_CONFIG_HOME` / `XDG_DATA_HOME` per account |
+| Gemini CLI | `npm install -g @google/gemini-cli` ([repo](https://github.com/google-gemini/gemini-cli)) | `GEMINI_CLI_HOME` per account |
+| Qwen Code | `npm install -g @qwen-code/qwen-code` ([repo](https://github.com/QwenLM/qwen-code)) | `QWEN_HOME` per account |
+| Copilot CLI | `npm install -g @github/copilot` ([repo](https://github.com/github/copilot-cli)) | `COPILOT_HOME` per account (see the note below) |
+| Amp | `npm install -g @sourcegraph/amp` ([ampcode.com](https://ampcode.com)) | `XDG_CONFIG_HOME` / `XDG_DATA_HOME` per account |
 
-Gemini CLI isn't supported. Use Antigravity instead.
+Notes on the newer tools:
+
+- **Gemini CLI:** since June 2026 a personal Google sign-in (free or Google AI Pro/Ultra) works only in Antigravity.
+  Gemini CLI still works with a Gemini API key or Gemini Code Assist on Google Cloud. To give an account its own
+  key, put `GEMINI_API_KEY=...` in `.gemini/.env` in that account's folder.
+- **Copilot CLI:** it keeps its sign-in in the system keychain where there is one. Separate `COPILOT_HOME` folders
+  may then share one GitHub login, so use one Copilot account per machine, or sign in with a token per account.
+- **Amp:** a headless run stops when Amp wants to ask before a risky command. Give Amp members `permission: yolo`
+  if they should run everything.
+- **Gemini CLI and Qwen Code** can't ask for approval when they run headless, and without it they can't edit files
+  or run commands. So `permission: auto` lets them act; GatherCode's gate and reviews still check their work.
 
 ## Quick start
 
@@ -121,8 +135,11 @@ work, which are out of usage and which fail (for example because the sign-in exp
 
 ### Team
 
-If there's no team file, each registered account becomes a member with the role `auto`, and it falls back to the
-other accounts of the same tool. If you have fewer than three accounts, members share them so you still end up with
+If there's no team file, each registered account becomes a member, and it falls back to the other accounts of the
+same tool. Members start with roles in the order they're listed: `design, review` for the first (who leads unless
+you choose otherwise), then `build`, `testing`, `research, docs`, `security, review`, `frontend`, `backend` and
+`devops`, then `build` again. A team of one gets `design, build, testing`, and a team of two splits them. Change them
+any time with `/role give <member> <roles>`, or `"auto"` to let the lead decide. If you have fewer than three accounts, members share them so you still end up with
 three, which means a single subscription is enough for a team. (Antigravity accounts can't be shared, so a lone agy
 account gives you one member.) To set up the team yourself:
 
@@ -148,13 +165,13 @@ gathercode team         # shows the team and checks it
 | Field | Meaning |
 |---|---|
 | `name` | Member name, used as `@name` in the UI and in messages |
-| `tool` | `claude` · `agy` · `codex` · `opencode` |
+| `tool` | `claude` · `agy` · `codex` · `opencode` · `gemini` · `qwen` · `copilot` · `amp` |
 | `model`, `effort` | Model and reasoning effort passed to the tool (empty: the tool's default) |
 | `roles` | One or more roles, e.g. `["design", "review"]`, including [your own](#roles). With `"auto"`, the auto members split whatever work is left |
 | `accounts` | Accounts of the same tool, used in order. When one runs out, the next one takes over |
 | `permission` | `auto` (default): edits are allowed and the tool judges risky actions. Claude Code uses its own auto mode when the CLI and the account support it, and otherwise allows edits plus a fixed list of tools. `ask` (Claude Code only): you confirm every request in the GatherCode UI. `yolo`: everything is allowed |
 | `lead` | A member name, or `auto`. With `auto`, the first member leads, except with `planning: "full"`, where the members vote (a tie goes to whoever is listed first) |
-| `planning` | `auto` (default): the lead drafts right away and teammates review only a large plan · `quick`: no review (also `--quick`) · `full`: every member weighs in, votes a lead and reviews the plan (also `--full`) |
+| `planning` | `auto` (default): the lead drafts right away and the teammates talk the plan over with it · `quick`: no review (also `--quick`) · `full`: every member also weighs in on the request first and votes a lead (also `--full`) |
 | `approvePlan` | Ask for your approval of the agreed plan before running it |
 | `gate` | A command such as `"npm test"` that runs in the owner's folder whenever a task is marked done. If it fails, the task goes back to its owner along with the end of the output. After three tries the task is marked blocked. Default `null` (no gate). `gateTimeoutMin` sets the time limit for one run (default 10) |
 | `pr` | `true`: when the run ends, push the integration branch to `origin` and open a pull request with the GitHub CLI (`gh`), listing every task and the report. `"draft"`: the same, as a draft. `false` (default): nothing leaves your machine |
@@ -165,8 +182,8 @@ You can also edit the team in the UI with `/team add|set|remove|list`.
 
 ### Roles
 
-A role describes what a member should do. Seven are built in (`design`, `build`, `testing`, `review`, `docs`,
-`research`, `security`). You can add your own, or override a built-in one, with a Markdown file:
+A role describes what a member should do. Ten are built in (`design`, `build`, `testing`, `review`, `docs`,
+`research`, `security`, `frontend`, `backend`, `devops`). You can add your own, or override a built-in one, with a Markdown file:
 
 ```bash
 gathercode role add qa "Breaks things on purpose"           # .gathercode/roles/qa.md, for this project
@@ -189,7 +206,10 @@ own, and yours beats the built-in one.
 
 In the UI, `/role give <member> design,review` sets a member's roles, `/role add <name> <what it does>` makes a new
 one, and `/role edit <name>` opens it in your editor (`$VISUAL` or `$EDITOR`, Notepad on Windows, otherwise nano).
-Editing a built-in role copies it into the project first. Changes take effect on each member's next turn.
+Editing a built-in role copies it into the project first. Role, model, effort, permission and account changes made
+in the UI take effect on each member's next turn; a member you add or remove joins or leaves at the next run. Before
+a plan exists, the board lists the team with each member's roles, and a zoomed-in pane (`Ctrl+G`) shows them in its
+top line.
 `gathercode doctor` points out roles in `team.json` that don't have a description yet.
 
 ## How a run goes
@@ -205,9 +225,11 @@ A run usually goes like this, though the steps can overlap:
    first reads the request and replies with how it understands it, how it would approach it, which roles it wants
    and who it votes for as lead. The votes decide.
 2. Planning. The lead drafts stages, tasks, owners, dependencies and reviewers, and rates the job as small, medium
-   or large. A small job stays as one task plus a reviewer. For a large job (or always, with `full`), the others
-   agree or object. The lead revises for up to three rounds, and you're shown any disagreement that's left.
-   `--quick` skips this review.
+   or large. A small job stays as one task plus a reviewer. Then the team talks it over in the chat: the lead tells
+   the team why it split the work that way, each teammate answers the lead (agrees or objects, which part it takes,
+   what it needs from whom), and the lead revises, saying whose suggestions it took. Teammates see what was said in
+   the round before. This goes for up to three rounds, and you're shown any disagreement that's left. `--quick`
+   skips the talk.
 3. Approval. Press Enter to approve, or type your changes and press Enter to send them to the lead.
 4. Doing the work. Each task goes to its owner as soon as its dependencies are done, and if it depends on a
    teammate's work, that branch is merged in first. Only members with new work, messages or review requests are
@@ -224,18 +246,25 @@ A run usually goes like this, though the steps can overlap:
 
 ### The screen
 
-- The default view has one pane per member, grouped by tool: Claude Code, Antigravity, Codex, then OpenCode.
+- The default view has one pane per member, grouped by tool: Claude Code, Antigravity, Codex, OpenCode, Gemini CLI,
+  Qwen Code, Copilot CLI, then Amp.
 - The small panes keep to what matters: what the member says, the tools it uses and errors. A line that repeats is
   shown once (`×3`). `Ctrl+G` zooms in on one member and shows every line, thinking and tool output included.
 - The top line of a pane shows the member's name, `★` if it's the lead, what it's doing (`working on t2`,
   `reviewing the plan`) and, dimmed, its tool and account. If a member fails, the full reason is shown in red.
-- Each tool has its own color: orange for Claude Code, blue for Antigravity, green for Codex and purple for
-  OpenCode. Members on the same tool get different shades of that color.
+- Each tool has its own color: orange for Claude Code, blue for Antigravity, green for Codex, purple for OpenCode,
+  cyan for Gemini CLI, pink for Qwen Code, silver for Copilot CLI and yellow for Amp. Members on the same tool get
+  different shades of that color.
 - A member's color is used for its pane border, its name in the team chat and its tasks on the board, so it's easy
   to tell who's doing what.
 - The selected member has a double border, and a member that failed has a red one.
-- The board is on the right in wide terminals and at the bottom in narrow ones. If there are too many members to
-  fit, you see the panes around the selected one, and Tab brings the others into view.
+- Long lines wrap inside their pane instead of being cut off, and wide characters (Korean, Chinese, emoji) are
+  measured as two columns. Panes are laid out in as few columns as keep each one tall enough to follow.
+- The board is on the right in wide terminals and at the bottom in narrow ones. Task titles wrap under themselves.
+  If there are too many members to fit, you see the panes around the selected one, and Tab brings the others into
+  view.
+- The team chat shows the planning talk as a conversation (`codex-1 → claude-a: objects: …`), along with messages
+  between members and from you.
 
 ### Keys and commands
 
@@ -248,7 +277,7 @@ A run usually goes like this, though the steps can overlap:
 | `Alt+1`…`Alt+9` | Select a member by its position |
 | `PgUp` / `PgDn` / `End` | Scroll the output |
 | `Esc` | Close a window · deny in the permission window |
-| `/` | Shows the commands; as you type, what can follow (subcommands, member, role, tool and account names) |
+| `/` | Shows the commands (`↑` `↓` scroll through all of them); as you type, what can follow (subcommands, member, role, tool and account names) |
 | `Tab` / `Enter` on a suggestion | Take it (`↑` `↓` pick another) |
 | `↑` `↓` | Input history, or scroll long output such as `/help` and `/doctor` |
 
@@ -370,7 +399,7 @@ The UI connects to the background process over `127.0.0.1` using a random key th
 ## Sandbox
 
 ```bash
-gathercode sandbox build                # once: builds the image (Node.js, git, Claude Code, Codex, OpenCode)
+gathercode sandbox build                # once: builds the image (Node.js, git and every npm-installed CLI above)
 gathercode --sandbox "add a login page" # or "sandbox": true in .gathercode/team.json
 ```
 
@@ -471,13 +500,16 @@ know. `gathercode doctor` tells you if a CLI is too old for something GatherCode
 A project can include its own code for members to run: MCP servers (in `.gathercode/config.json`, `.mcp.json`,
 `.agents/mcp_config.json` or `opencode.json`), Claude Code hooks, helper commands and plugins (in
 `.claude/settings.json`), Antigravity hooks and plugins (`.agents/hooks.json`, `.agents/plugins/`), OpenCode
-plugins, and Codex project settings (`.codex/`). Normally each CLI would ask you before running these, but
+plugins, Codex project settings (`.codex/`), Gemini CLI and Qwen Code settings (`.gemini/settings.json`,
+`.qwen/settings.json`: MCP servers, hooks, tool commands) and Copilot CLI's (`.github/mcp.json`,
+`.copilot/mcp-config.json`, `.github/hooks/`). Normally each CLI would ask you before running these, but
 GatherCode runs the CLIs without their own screens, so it asks you itself:
 
 ```
 This project has its own MCP servers, hooks or plugins that members' CLIs would run:
-  For Claude Code members:
+  For Claude Code, Qwen Code and Copilot CLI members:
     .mcp.json: MCP server "files": npx files-mcp
+  For Claude Code members:
     .claude/settings.json: PreToolUse hook: ./audit.sh
 Trust this project and let members run them? [y/N]
 ```
@@ -491,6 +523,10 @@ Until you say yes, members run without them:
 - Antigravity and OpenCode get GatherCode's servers instead of the project's. Antigravity also runs without the
   project's hooks, and OpenCode without its plugins (`--pure`).
 - Codex isn't told to trust the folder.
+- Gemini CLI gets a `.gemini/settings.json` with only GatherCode's servers for the turn (no project servers, hooks or
+  tool commands); it's put back afterwards. Qwen Code is limited to GatherCode's servers
+  (`--allowed-mcp-server-names`). Copilot CLI gets only GatherCode's servers; in a project you trust, GatherCode
+  passes the project's own servers to it as well.
 
 Antigravity has no way to switch off a project's own plugins (`.agents/plugins/`). They're listed so you know about
 them, but GatherCode can't stop agy from loading them. Your own setup isn't affected. Projects that contain none of
@@ -530,7 +566,7 @@ this notice the first time you run it, and the team only starts once you accept 
 ## Development
 
 ```bash
-npm test          # covers all four tools' output formats, account switching, lead election, planning,
+npm test          # covers every tool's output format, account switching, lead election, planning,
                   # proposals, stall detection, doctor, the setup wizard and the UI, using fake CLIs
 npm run demo      # = gathercode --mock
 ```

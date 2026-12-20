@@ -128,13 +128,18 @@ ${teamTable(specs, me.name)}
 ${rolesGuide(specs, roles)}
 ${ideas ? `What each member proposed:\n${ideas}\n\n` : ''}${wsLine(wsMode)}${notes(userNotes)}
 
-Draft the team plan. Look at the project as much as you need first. Size the plan to the job: a small request is one task for the best-suited member plus a reviewer; only split work that genuinely runs better in parallel, because every extra task costs coordination. Set "size" to small, medium or large${planning === 'auto' ? ' (teammates review the plan only when it is large)' : ''}. Decide the stages yourself (e.g. research, design, build, review — whatever fits). Give members with fixed roles work that fits their roles; divide the rest among "auto" members${ideas ? ' as they asked' : ''}, or split evenly. Keep tasks parallel where possible, add depends_on only where one task truly needs another's result, and pick a reviewer (review_by) for risky tasks.${planning === 'full' ? ' Teammates will review your draft.' : ''}
+Draft the team plan. Look at the project as much as you need first. Size the plan to the job: a small request is one task for the best-suited member plus a reviewer; only split work that genuinely runs better in parallel, because every extra task costs coordination. Set "size" to small, medium or large. Decide the stages yourself (e.g. research, design, build, review — whatever fits). Give members with fixed roles work that fits their roles; divide the rest among "auto" members${ideas ? ' as they asked' : ''}, or split evenly. Keep tasks parallel where possible, add depends_on only where one task truly needs another's result, and pick a reviewer (review_by) for risky tasks.${planning === 'quick' ? '' : ' Teammates will review your draft and say what they think; the rationale is your message to them, so say why the plan is split this way.'}
 End with ONE JSON object in a \`\`\`json block:
 ${PLAN_SCHEMA}
 Write titles, descriptions and rationale in ${langName(language)}.`;
 }
 
-export function planReviewPrompt({ task, me, team, lead, planText, planJson, round, language, roles = null }) {
+// earlier: { rationale, reviews: [{ member, verdict, comments }] } from the round before, so a reviewer
+// can answer the lead and the other teammates
+export function planReviewPrompt({ task, me, team, lead, planText, planJson, round, language, roles = null, earlier = null }) {
+  const before = earlier
+    ? `\nWhat was said in the last round:\n${earlier.reviews.map((r) => `- ${r.member} (${r.verdict === 'object' ? 'objected' : 'agreed'}): ${r.comments || '-'}`).join('\n')}\n- ${lead} (lead), revising: ${earlier.rationale || '-'}\n`
+    : '';
   return `${markers({ phase: 'plan_review', member: me.name, team, lead, round })}
 You are "${me.name}". The lead (${lead}) proposes this plan (round ${round}) for the request:
 <<<
@@ -148,14 +153,16 @@ Plan JSON:
 ${planJson}
 \`\`\`
 
-${rolesLine(me, roles)}
+${rolesLine(me, roles)}${before}
 Check that your tasks fit you and the plan will work (missing tasks, wrong dependencies, overloaded members, file overlaps). Agree unless something important is wrong.
-End with ONE JSON object in a \`\`\`json block: {"verdict": "agree" | "object", "comments": "<what to change and why>"}
+Your comments are a short message to the team (1-3 sentences), shown to everyone: say what you think of the split, which part you will take care of and what you need from whom (by name)${earlier ? ', and answer what teammates said last round where you agree or disagree' : ''}.
+End with ONE JSON object in a \`\`\`json block: {"verdict": "agree" | "object", "comments": "<your message to the team>"}
 Write comments in ${langName(language)}.`;
 }
 
-export function planRevisePrompt({ task, me, team, planJson, objections, round, language, userNotes }) {
+export function planRevisePrompt({ task, me, team, planJson, objections, round, language, userNotes, agreed = [] }) {
   const obj = objections.map((o) => `- ${o.member}: ${o.comments}`).join('\n');
+  const ok = agreed.length ? `\n\nAgreed, with these comments:\n${agreed.map((o) => `- ${o.member}: ${o.comments || '-'}`).join('\n')}` : '';
   return `${markers({ phase: 'plan_revise', member: me.name, team, lead: me.name, round })}
 You are "${me.name}", the LEAD. Teammates objected to your plan for:
 <<<
@@ -163,14 +170,14 @@ ${task}
 >>>
 
 Objections:
-${obj}
+${obj}${ok}
 
 Current plan JSON:
 \`\`\`json
 ${planJson}
 \`\`\`${notes(userNotes)}
 
-Revise the plan to address the objections where they are right (explain in rationale where you disagree). Only these members may own tasks: ${team.join(', ')}.
+Revise the plan to address the objections where they are right. The rationale is your reply to the team, shown to everyone: say what you changed and at whose suggestion (by name), and where you disagree and why. Only these members may own tasks: ${team.join(', ')}.
 End with ONE JSON object in a \`\`\`json block:
 ${PLAN_SCHEMA}
 Write text in ${langName(language)}.`;

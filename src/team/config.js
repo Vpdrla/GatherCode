@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { TOOLS } from '../tools/index.js';
+import { starterRoles } from '../roles.js';
 
 export const PLANNING = ['auto', 'quick', 'full'];
 // gate: a command (e.g. "npm test") run in the owner's folder when a task is marked done.
@@ -88,6 +89,7 @@ const DEFAULT_TEAM_SIZE = 3;
 
 // One member per account, each falling back to the other accounts of its tool. With fewer than
 // three accounts, accounts that can be shared get extra members so one subscription is a team.
+// Members start with roles (design and review for the first, then build, testing, …).
 export function defaultTeam(accounts) {
   const base = (a) => `${a.tool}-${a.name}`.replace(/[^\p{L}\p{N}_.-]+/gu, '_').slice(0, 28);
   const list = accounts.list();
@@ -103,5 +105,5 @@ export function defaultTeam(accounts) {
       members.push({ name: `${base(a)}-${round}`, tool: a.tool, accounts: fallback(a), roles: 'auto' });
     }
   }
-  return normalizeTeam({ members });
+  return normalizeTeam({ members: members.map((m, i) => ({ ...m, roles: starterRoles(i, members.length) })) });
 }

@@ -13,7 +13,7 @@ npm run demo        # runs the full flow with fake CLIs, no accounts needed
 ```
 
 You'll need Node.js 22 or newer and git. You don't need a real AI account for development: `src/mock/fake-cli.js`
-imitates the headless JSON output of all four tools and is controlled with `FAKE_*` environment variables (they're
+imitates the headless JSON output of every supported tool and is controlled with `FAKE_*` environment variables (they're
 described at the top of that file).
 
 ## Making a change

@@ -10,10 +10,10 @@ import { tmpDir, ROOT } from './helpers.js';
 const bridge = { command: '/usr/bin/node', args: ['/gc/bridge.js'], env: { GC_URL: 'http://127.0.0.1:1', GC_TOKEN: 't', GC_MEMBER: 'm1' } };
 const after = (a, f) => a[a.indexOf(f) + 1];
 
-test('registry exposes four tools', () => {
-  assert.deepEqual(Object.keys(TOOLS).sort(), ['agy', 'claude', 'codex', 'opencode']);
+test('registry exposes eight tools', () => {
+  assert.deepEqual(Object.keys(TOOLS).sort(), ['agy', 'amp', 'claude', 'codex', 'copilot', 'gemini', 'opencode', 'qwen']);
   assert.equal(getTool('codex').id, 'codex');
-  assert.throws(() => getTool('gemini'), /unknown tool/);
+  assert.throws(() => getTool('notatool'), /unknown tool/);
 });
 
 test('claude args: auto/ask/yolo permissions', () => {

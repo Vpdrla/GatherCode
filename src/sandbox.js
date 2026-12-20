@@ -20,7 +20,7 @@ const RUNTIME_ENV = ['PATH', 'HOME', 'USERPROFILE', 'TMPDIR', 'XDG_RUNTIME_DIR',
 
 export const DOCKERFILE = (base) => `FROM ${base}
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates ripgrep && rm -rf /var/lib/apt/lists/*
-RUN npm install -g @anthropic-ai/claude-code @openai/codex opencode-ai && npm cache clean --force
+RUN npm install -g @anthropic-ai/claude-code @openai/codex opencode-ai @google/gemini-cli @qwen-code/qwen-code @github/copilot @sourcegraph/amp && npm cache clean --force
 `;
 
 export function sandboxProblem(platform = process.platform) {
@@ -42,8 +42,10 @@ export function sandboxAccount(tool, acct, { gcHome }) {
   const home = path.join(gcHome, 'sandbox-home', `${tool.id}-${String(acct.name).replace(/[^\w.-]+/g, '_')}`);
   if (tool.id === 'claude') return { env: { CLAUDE_CONFIG_DIR: dir }, home, mounts: [{ src: dir, dst: dir }] };
   if (tool.id === 'codex') return { env: { CODEX_HOME: dir }, home, mounts: [{ src: dir, dst: dir }] };
-  if (tool.id === 'opencode') return { env: { XDG_DATA_HOME: path.dirname(dir) }, home, mounts: [{ src: dir, dst: dir }] };
-  // Antigravity reads ~/.gemini: mount only that, under the sandbox home
+  if (tool.id === 'opencode' || tool.id === 'amp') return { env: { XDG_DATA_HOME: path.dirname(dir) }, home, mounts: [{ src: dir, dst: dir }] };
+  if (tool.id === 'qwen') return { env: { QWEN_HOME: dir }, home, mounts: [{ src: dir, dst: dir }] };
+  if (tool.id === 'copilot') return { env: { COPILOT_HOME: dir }, home, mounts: [{ src: dir, dst: dir }] };
+  // Antigravity and Gemini CLI read ~/.gemini: mount only that, under the sandbox home
   return { env: {}, home, mounts: [{ src: dir, dst: path.join(home, path.basename(dir)) }] };
 }
 
@@ -172,7 +174,7 @@ const PROXY_ENV = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https
 export function buildImage(cfg = SANDBOX_DEFAULTS, { log = console.log, env = process.env, platform = process.platform } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gathercode-sandbox-'));
   fs.writeFileSync(path.join(dir, 'Dockerfile'), DOCKERFILE(cfg.base ?? SANDBOX_DEFAULTS.base));
-  log(`Building ${cfg.image} from ${cfg.base} (git, Claude Code, Codex, OpenCode)…`);
+  log(`Building ${cfg.image} from ${cfg.base} (git, Claude Code, Codex, OpenCode, Gemini CLI, Qwen Code, Copilot CLI, Amp)…`);
   const args = ['build', ...(platform === 'linux' ? ['--network', 'host'] : []), ...PROXY_ENV.filter((k) => env[k]).flatMap((k) => ['--build-arg', k]), '-t', cfg.image, dir];
   const r = spawnSync(cfg.runtime ?? 'docker', args, { stdio: 'inherit', env });
   fs.rmSync(dir, { recursive: true, force: true });

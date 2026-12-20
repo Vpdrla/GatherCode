@@ -170,13 +170,13 @@ test('text typed while awaiting approval is plan feedback; @messages wait for th
 
 const labels = (hub) => hub.of('turn_start').map((e) => `${e.member}:${e.label}`);
 
-test('auto planning skips the kickoff and does not review a small plan', async () => {
+test('auto planning skips the kickoff; teammates still talk over even a small plan', async () => {
   const { engine, hub } = makeEngine({ team: { planning: 'auto' }, env: { FAKE_SIZE: 'small' } });
   try {
     const st = await engine.start();
     assert.equal(st.phase, 'awaiting_approval', `${st.error}${diag(hub)}`);
     assert.equal(hub.of('kickoff').length, 0);
-    assert.deepEqual(labels(hub), ['cl:plan_draft'], 'one turn, by the first member');
+    assert.deepEqual(labels(hub).sort(), ['ag:plan_review', 'cl:plan_draft', 'cx:plan_review']);
     assert.equal(hub.of('lead')[0].reason, 'auto');
     assert.equal(hub.of('plan').find((e) => e.verdict === 'draft').size, 'small');
   } finally {
@@ -184,23 +184,30 @@ test('auto planning skips the kickoff and does not review a small plan', async (
   }
 });
 
-test('auto planning has teammates review a large plan', async () => {
-  const { engine, hub } = makeEngine({ team: { planning: 'auto' }, env: { FAKE_SIZE: 'large' } });
+test('a lone member plans without a review', async () => {
+  const { engine, hub } = makeEngine({ team: { planning: 'auto' }, members: [{ name: 'solo', tool: 'claude', accounts: ['A'], roles: 'auto' }] });
   try {
     await engine.start();
-    assert.equal(hub.of('kickoff').length, 0);
-    assert.deepEqual(labels(hub).sort(), ['ag:plan_review', 'cl:plan_draft', 'cx:plan_review']);
+    assert.deepEqual(labels(hub), ['solo:plan_draft']);
   } finally {
     await engine.close();
   }
 });
 
-test('auto planning without a size reviews plans of four or more tasks', async () => {
-  const { engine, hub } = makeEngine({ team: { planning: 'auto' }, env: { FAKE_SIZE: 'none' } });
+test('the planning talk: reviewers answer the lead, the lead answers them by name', async () => {
+  const { engine, hub } = makeEngine({ team: { planning: 'auto' }, env: { FAKE_OBJECT: 'cx' } });
   try {
     await engine.start();
-    assert.equal(engine.board.tasks.length, 4);
-    assert.ok(labels(hub).includes('ag:plan_review'));
+    const plans = hub.of('plan');
+    const objection = plans.find((p) => p.verdict === 'object');
+    assert.equal(objection.to, 'cl', 'a review is addressed to the lead');
+    const revised = plans.find((p) => p.verdict === 'revised');
+    assert.match(revised.comments, /cx/, "the lead's reply names whose suggestion it took");
+    assert.ok(engine.board.tasks.some((t) => t.owner === 'cx' && /test/i.test(t.title)), 'the revision took the suggestion');
+    // round 2 reviewers see what was said in round 1
+    const r2 = hub.of('turn_start').filter((e) => e.label === 'plan_review').slice(-2);
+    assert.equal(r2.length, 2);
+    assert.ok(plans.filter((p) => p.verdict === 'agree' && p.round === 2).every((p) => p.to === 'cl'));
   } finally {
     await engine.close();
   }
@@ -213,6 +220,23 @@ test('quick planning never reviews and keeps a configured lead', async () => {
     assert.equal(st.phase, 'awaiting_approval', `${st.error}${diag(hub)}`);
     assert.deepEqual(labels(hub), ['cx:plan_draft']);
     assert.equal(hub.of('lead')[0].reason, 'fixed');
+  } finally {
+    await engine.close();
+  }
+});
+
+test('team changes from the UI: roles apply to the running team, new members wait for the next run', async () => {
+  const { engine } = makeEngine({ team: { planning: 'quick' } });
+  try {
+    await engine.start();
+    const next = structuredClone(engine.rawTeam);
+    next.members.find((m) => m.name === 'cx').roles = ['security'];
+    next.members.push({ name: 'extra', tool: 'claude', accounts: ['A'], roles: 'auto' });
+    const later = engine.applyTeam(next);
+    assert.deepEqual(later, ['extra']);
+    assert.deepEqual(engine.specs().find((s) => s.name === 'cx').roles, ['security']);
+    assert.deepEqual(engine.members.get('cx').spec.roles, ['security']);
+    assert.equal(engine.rawTeam, next, 'a restart or the next run uses the whole change');
   } finally {
     await engine.close();
   }

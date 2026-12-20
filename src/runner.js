@@ -63,7 +63,7 @@ export function startTurn({ command, args, stdin = '', cwd, env, parser, onEvent
       }
       for (const e of parser(obj)) {
         if (e.type === 'init' && e.sessionId) sessionId = e.sessionId;
-        else if (e.type === 'text' && !e.sub) collected += (collected && !collected.endsWith('\n') ? '\n' : '') + e.text;
+        else if (e.type === 'text' && !e.sub) collected += e.delta ? e.text : (collected && !collected.endsWith('\n') ? '\n' : '') + e.text; // delta: a piece of the same message
         else if (e.type === 'error') errors.push(e.text);
         else if (e.type === 'result') result = e;
         else if (e.type === 'usage') {

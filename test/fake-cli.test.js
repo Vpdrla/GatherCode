@@ -18,7 +18,7 @@ async function fakeTurn(vendor, prompt, { account = 'acct1', sessionId = null, e
 
 const KICKOFF = '[[GC:PHASE=kickoff]] [[GC:MEMBER=m1]] [[GC:TEAM=m2,m1]] Task: notes app';
 
-for (const vendor of ['claude', 'agy', 'codex', 'opencode']) {
+for (const vendor of ['claude', 'agy', 'codex', 'opencode', 'gemini', 'qwen', 'copilot', 'amp']) {
   test(`fake ${vendor} kickoff parses to ok result with JSON`, async () => {
     const { r } = await fakeTurn(vendor, KICKOFF);
     assert.equal(r.ok, true, r.error);
