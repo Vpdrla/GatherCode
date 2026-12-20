@@ -283,7 +283,7 @@ test('in the app: suggestions show as you type; Tab and Enter take them', async 
   assert.match(frame(), /› \/role list\|give\|show\|add\|edit\|remove\s+the roles members can have/);
   ui.stdin.write('\t');
   await tick();
-  assert.ok(frame().trimEnd().endsWith('› /role'), 'Tab completed the command');
+  assert.ok(frame().split('\n').some((l) => l.trimEnd().endsWith('› /role')), 'Tab completed the command');
   assert.match(frame(), /\/role give <member> <roles>/);
   ui.stdin.write('\x1b[B'); // ↓ picks the next suggestion
   await tick();

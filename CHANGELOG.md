@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- A member could look busy forever after finishing its work: when it started something in the background (a
+  local web server to check a page, say), that process kept the CLI's output open, so GatherCode never saw the
+  turn end and the team stopped answering. A turn now ends shortly after the CLI exits, or after it has given its
+  result and gone quiet, and what it left running is stopped.
+- A message you sent showed twice in the team chat.
+- Antigravity members still failed every turn ("exit code 0") and showed nothing in their pane: agy 1.6 puts each
+  event's fields under the event's name, which GatherCode did not read. agy also refused every command and every MCP
+  call, GatherCode's own included, so agy members could not run tests, update the board or message teammates. Each
+  run now gets rules for that run only (your own permission rules kept), MCP calls show as the tool they call, a
+  resumed conversation no longer counts its earlier turns' tokens again, and whatever agy refuses is shown.
 - Antigravity members failed every turn with newer `agy` versions ("--input-format stream-json reads prompts from
   stdin"): GatherCode no longer passes `-p` along with the stdin prompt.
 - A failed turn was taken for an account out of usage whenever the member's own output mentioned "rate limit",
@@ -44,6 +54,13 @@ All notable changes to this project are documented here. The format follows
 - Built-in roles `frontend`, `backend` and `devops`. Before a plan exists, the board lists the team and each
   member's roles.
 - Typing `/` lists every command; `↑` `↓` scroll through them.
+- The UI takes the whole terminal (the alternate screen): scrolling shows nothing from before it started, and the
+  shell comes back as it was on exit.
+- A spinner and elapsed time at the bottom while members work, with a note when one has shown nothing for two
+  minutes.
+- The mouse wheel scrolls the team chat, a member's pane or long output, whichever is under it, and a click
+  selects a pane (`--no-mouse` or `GATHERCODE_MOUSE=0` leaves the mouse to the terminal). `Shift+PgUp` /
+  `Shift+PgDn` scroll the chat, and `/chat` shows all of it with every message in full.
 
 ## [0.1.0] - 2026-12-19
 

@@ -29,8 +29,12 @@ function newMember(spec) {
     failedReason: '',
     progress: '',
     scroll: 0,
+    turnStartedAt: null, // when the current turn began
+    lastOutputAt: null, // when the member last showed anything (text, thinking, a tool)
   };
 }
+
+const OUTPUT = new Set(['text', 'thinking', 'tool', 'tool_result', 'subagent']);
 
 export function initialState(engine) {
   const specs = (engine?.team?.members ?? engine?.rawTeam?.members ?? []).map(normalizeMember);
@@ -45,6 +49,7 @@ export function initialState(engine) {
     order,
     board: { stages: [], tasks: [], proposals: [], dissent: [], final: false, version: 0 },
     chat: [],
+    chatScroll: 0, // chat items hidden below the view (0: the newest is shown)
     overlays: { permission: null, approval: null, question: null, terms: null, info: null },
     queues: { permission: [], question: [] },
     colors: assignColors(specs),
@@ -76,7 +81,9 @@ function pushLine(m, line) {
 function chat(state, item) {
   const list = state.chat.length >= MAX_CHAT ? state.chat.slice(1) : state.chat.slice();
   list.push({ ts: Date.now(), ...item });
-  return { ...state, chat: list };
+  // scrolled back to read: the view stays where it is while new items arrive below
+  const chatScroll = state.chatScroll ? Math.min(list.length - 1, state.chatScroll + 1) : 0;
+  return { ...state, chat: list, chatScroll };
 }
 
 function notice(state, text, level = 'info') {
@@ -111,6 +118,7 @@ function closeOverlay(state, which, id) {
 // ---- reducer -----------------------------------------------------------------------------------
 export function reduce(state, e) {
   const who = e.member;
+  if (who && OUTPUT.has(e.type) && state.members[who]) state = withMember(state, who, (m) => ({ ...m, lastOutputAt: e.ts ?? Date.now() }));
   switch (e.type) {
     // UI actions
     case 'ui/team': {
@@ -138,7 +146,7 @@ export function reduce(state, e) {
     case 'ui/notice':
       return notice(state, e.text, e.level ?? 'info');
     case 'ui/info':
-      return { ...state, overlays: { ...state.overlays, info: { text: e.text } } };
+      return { ...state, overlays: { ...state.overlays, info: { text: e.text, top: e.top ?? 0 } } };
     case 'ui/terms':
       return { ...state, overlays: { ...state.overlays, terms: { text: e.text } } };
     case 'ui/closeOverlay':
@@ -146,7 +154,10 @@ export function reduce(state, e) {
     case 'ui/scroll':
       // long command output (/help, /doctor) scrolls while it is open; otherwise the selected member's lines
       if (state.overlays.info) return { ...state, overlays: { ...state.overlays, info: { ...state.overlays.info, top: Math.max(0, Math.min(String(state.overlays.info.text).split('\n').length - 1, (state.overlays.info.top ?? 0) - e.delta)) } } };
-      return withMember(state, state.focus, (m) => ({ ...m, scroll: Math.max(0, Math.min(m.lines.length, m.scroll + e.delta)) }));
+      return withMember(state, e.member && state.members[e.member] ? e.member : state.focus, (m) => ({ ...m, scroll: Math.max(0, Math.min(m.lines.length, m.scroll + e.delta)) }));
+    case 'ui/chatScroll':
+      // delta > 0: back to older items; 'end': the newest again
+      return { ...state, chatScroll: e.delta === 'end' ? 0 : Math.max(0, Math.min(Math.max(0, state.chat.length - 1), (state.chatScroll ?? 0) + e.delta)) };
     case 'ui/scrollEnd':
       return withMember(state, state.focus, (m) => ({ ...m, scroll: 0 }));
 
@@ -168,18 +179,18 @@ export function reduce(state, e) {
     case 'kickoff': {
       const d = e.data ?? {};
       const said = [d.understanding, d.approach && `Approach: ${d.approach}`].filter(Boolean).join(' ');
-      return chat(state, { kind: 'kickoff', from: who, to: 'team', text: clip(said, 400) });
+      return chat(state, { kind: 'kickoff', from: who, to: 'team', text: clip(said, 2000) });
     }
     case 'plan': {
       // the planning talk: the lead's draft and revisions to the team, each teammate's answer to the lead
       const s = e.plan ? setBoardPlan(state, e.plan) : state;
       const n = e.plan?.tasks?.length;
       if (e.verdict === 'agree' || e.verdict === 'object') {
-        return chat(s, { kind: 'plan', from: e.by, to: e.to ?? state.lead ?? 'lead', text: `${e.verdict === 'object' ? 'objects' : 'agrees'}${e.comments ? `: ${clip(e.comments, 400)}` : ''}`, verdict: e.verdict });
+        return chat(s, { kind: 'plan', from: e.by, to: e.to ?? state.lead ?? 'lead', text: `${e.verdict === 'object' ? 'objects' : 'agrees'}${e.comments ? `: ${clip(e.comments, 2000)}` : ''}`, verdict: e.verdict });
       }
       const what = e.verdict === 'draft' ? 'Plan draft' : e.round === 'user' ? 'Revised plan (your changes)' : `Revised plan (round ${e.round})`;
       const facts = [e.size && `${e.size} job`, n && `${n} task${n === 1 ? '' : 's'}`].filter(Boolean).join(', ');
-      return chat(s, { kind: 'plan', from: e.by, to: 'team', text: `${what}${facts ? ` · ${facts}` : ''}${e.comments ? `: ${clip(e.comments, 400)}` : ''}`, verdict: e.verdict });
+      return chat(s, { kind: 'plan', from: e.by, to: 'team', text: `${what}${facts ? ` · ${facts}` : ''}${e.comments ? `: ${clip(e.comments, 2000)}` : ''}`, verdict: e.verdict });
     }
     case 'plan_final':
       return setBoardPlan(state, e.plan, { dissent: e.dissent ?? [], final: true });
@@ -200,7 +211,9 @@ export function reduce(state, e) {
     case 'question_answered':
       return closeOverlay(state, 'question', e.id);
     case 'message':
-      return chat(state, { kind: 'message', from: e.from, to: e.to, text: clip(e.text, 600) });
+      // what you typed is already in the chat (user_message); its copy on the board is not shown again
+      if (e.from === 'user') return state;
+      return chat(state, { kind: 'message', from: e.from, to: e.to, text: clip(e.text, 2000) });
     case 'user_message':
       return chat(state, { kind: 'user', from: 'user', to: e.to ?? 'lead', text: e.text });
     case 'proposal': {
@@ -248,10 +261,10 @@ export function reduce(state, e) {
 
     // member lifecycle
     case 'turn_start':
-      return withMember(state, who, (m) => pushLine({ ...m, status: 'running', currentLabel: e.label ?? '', account: e.account ?? m.account }, { kind: 'turn', text: e.label ?? '' }));
+      return withMember(state, who, (m) => pushLine({ ...m, status: 'running', currentLabel: e.label ?? '', account: e.account ?? m.account, turnStartedAt: e.ts ?? Date.now(), lastOutputAt: e.ts ?? Date.now() }, { kind: 'turn', text: e.label ?? '' }));
     case 'turn_end':
       return withMember(state, who, (m) => {
-        const next = { ...m, status: m.status === 'running' ? 'idle' : m.status, currentLabel: '', usage: e.total ?? m.usage, account: e.account ?? m.account };
+        const next = { ...m, status: m.status === 'running' ? 'idle' : m.status, currentLabel: '', usage: e.total ?? m.usage, account: e.account ?? m.account, turnStartedAt: null };
         return !e.ok && e.error ? pushLine(next, { kind: 'error', text: clip(e.error, 400) }) : next;
       });
     case 'work_tasks':
@@ -275,8 +288,8 @@ export function reduce(state, e) {
     case 'text':
       return withMember(state, who, (m) => {
         const last = m.lines.at(-1);
-        // agy (and any text marked delta) streams in small pieces: grow the last line instead of adding one per piece
-        if ((m.tool === 'agy' || e.delta) && last?.kind === 'text' && last.sub === e.sub) {
+        // text marked delta (agy, Gemini CLI) streams in small pieces: grow the last line instead of adding one per piece
+        if (e.delta && last?.kind === 'text' && last.sub === e.sub) {
           const lines = m.lines.slice(0, -1);
           lines.push({ ...last, text: last.text + e.text });
           return { ...m, lines };

@@ -92,14 +92,14 @@ export function installSignalHandlers(close, proc = process) {
 }
 
 
-export function runTui({ engine, store, cmdCtx = {}, onQuit, startTask, resume, stdout, stdin }) {
+export function runTui({ engine, store, cmdCtx = {}, onQuit, startTask, resume, stdout, stdin, mouse = true }) {
   let ink = null;
   let suspended = false;
   let resolveDone;
   const done = new Promise((r) => (resolveDone = r));
   const notice = (text, level = 'info') => store.dispatch({ type: 'ui/notice', text, level });
   const mount = () => {
-    ink = renderApp({ store, engine: actions.engine(), actions, cmdCtx, stdout, stdin });
+    ink = renderApp({ store, engine: actions.engine(), actions, cmdCtx, stdout, stdin, mouse });
   };
   const suspend = async (fn) => {
     if (suspended) return;
