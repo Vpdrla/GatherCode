@@ -41,7 +41,7 @@ function currentStage(board) {
 }
 
 // What a member is doing, in words (the engine's turn labels are internal).
-const LABELS = { kickoff: 'getting started', plan_draft: 'drafting the plan', plan_review: 'reviewing the plan', plan_revise: 'revising the plan', approve_revise: 'revising the plan', work: 'working on tasks', review: 'reviewing', messages: 'reading messages', conflict: 'fixing a merge conflict', summary: 'writing the summary', compare: 'comparing solutions' };
+const LABELS = { kickoff: 'getting started', plan_draft: 'drafting the plan', plan_review: 'reviewing the plan', plan_revise: 'revising the plan', approve_revise: 'revising the plan', work: 'working on tasks', review: 'reviewing', messages: 'reading messages', conflict: 'fixing a merge conflict', summary: 'writing the summary', compare: 'comparing solutions', direct: 'answering you' };
 const DUTIES = { proposals: 'proposals', orphans: 'assigning tasks', finish: 'checking if done', stall: 'unblocking' };
 export function labelText(label = '') {
   const l = String(label);
@@ -268,7 +268,7 @@ export function elapsed(ms) {
   if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
-const IDLE_LINE = { awaiting_approval: ['Waiting for you to approve the plan (Enter)', 'yellow'], paused: ['Waiting for usage to come back', 'magenta'], done: ['Done', 'green'], error: ['Stopped with an error', 'red'], stopped: ['Stopped', 'gray'] };
+const IDLE_LINE = { awaiting_approval: ['Waiting for you to approve the plan (Enter)', 'yellow'], paused: ['Waiting for usage to come back', 'magenta'], done: ['Done: type the next request, or @name to ask one member', 'green'], error: ['Stopped with an error', 'red'], stopped: ['Stopped', 'gray'] };
 
 export function activityLine(state, now, frame, width) {
   const busy = Object.values(state.members ?? {}).filter((m) => m.status === 'running').sort((a, b) => (a.turnStartedAt ?? now) - (b.turnStartedAt ?? now));
@@ -385,8 +385,8 @@ export function TermsOverlay({ text, width }) {
 
 export function FinalBanner({ final, width }) {
   return html`<${Box} width=${width} borderStyle="round" borderColor="green" paddingX=${1} flexDirection="column">
-    <${Text} bold color="green">Done</${Text}>
-    <${Text} wrap="truncate-end">${final.branch ? `Result branch: ${final.branch}` : `Folder: ${final.dir}`}${final.reportPath ? ` · Report: ${final.reportPath}` : ''}</${Text}>
+    <${Text} wrap="truncate-end"><${Text} bold color="green">Done</${Text}>${final.merged ? ` · it is in ${final.merged} · type the next request` : final.branch ? ' · /merge brings it into your branch · /diff shows it · type the next request' : ' · type the next request'}</${Text}>
+    <${Text} wrap="truncate-end">${final.branch ? `Result branch: ${final.branch}` : `Folder: ${final.dir}`}${final.reportPath ? ` · Report: ${final.reportPath.replace(/^.*?(\.gathercode[\\/])/, '$1')}` : ''}</${Text}>
   </${Box}>`;
 }
 

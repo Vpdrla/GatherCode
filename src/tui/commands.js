@@ -1,4 +1,5 @@
 // Input line parsing and slash commands.
+import { cleanSessions, formatClean } from '../workspace/result.js';
 import { normalizeMember, validateTeam } from '../team/config.js';
 import { TOOLS } from '../tools/index.js';
 import { loadRoles, writeRole, removeRole, BUILTIN_ROLES } from '../roles.js';
@@ -299,8 +300,15 @@ export function runCommand(cmd, ctx = {}) {
     case 'resume':
       return { action: { type: 'resume', id: a0 ?? null } };
     case 'diff':
-      if (!a0) return { notice: 'Usage: /diff <member|task>' };
-      return { action: { type: 'diff', target: a0 } };
+      return { action: { type: 'diff', target: a0 ?? 'result' } };
+    case 'merge': {
+      if (a0 && a0 !== 'squash') return { notice: 'Usage: /merge [squash]' };
+      if (!eng?.mergeResult) return { notice: 'No task has started yet.' };
+      return { later: eng.mergeResult({ squash: a0 === 'squash' }).then((r) => r.text, (e) => e.message) };
+    }
+    case 'clean':
+      // other runs of this folder; this one is open
+      return { later: cleanSessions(ctx.root ?? process.cwd(), { except: eng?.id ? [eng.id] : [] }).then(formatClean, (e) => e.message) };
     default:
       return { notice: `Unknown command: /${cmd.name} (see /help)` };
   }

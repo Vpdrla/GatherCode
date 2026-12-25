@@ -27,6 +27,7 @@ import { startServeServer, readServeInfo, serveFile } from '../src/serve/server.
 import { connectSession } from '../src/serve/client.js';
 import { sandboxProblem, sandboxReady, sandboxChecks, buildImage } from '../src/sandbox.js';
 import { trustState, trustProject, forgetProject, formatRunnables } from '../src/trust.js';
+import { mergeSession, cleanSessions, formatClean } from '../src/workspace/result.js';
 import { loadRoles, writeRole, removeRole, BUILTIN_ROLES } from '../src/roles.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -52,6 +53,9 @@ Usage:
   gathercode skills                     the skills every member gets (yours, your Claude Code plugins', this project's)
   gathercode trust [remove]             the MCP servers, hooks and plugins this project would run: trust them, or stop
   gathercode sessions                   past sessions in this folder
+  gathercode merge [session] [--squash]  bring a finished run's result into the branch you are on
+  gathercode clean [session]            remove the work folders and branches of runs you have merged (--dry-run: only
+                                        say what would go; --force with a session: even if its work would be lost)
   gathercode compare "task"             every member solves it on its own; the lead keeps the best solution
   gathercode serve [-d] "task"          run the team in the background and open the UI on it (-d: do not open it)
   gathercode attach [session] [--log]   open the UI on a background run (--log: print its progress instead)
@@ -63,7 +67,8 @@ Usage:
 
 Options:
   -w, --workspace <dir>  folder to work in (default: current folder)
-      --resume [id]      resume a stopped session (the latest if no id)
+      --resume [id]      resume a stopped session (the latest if no id); with a task after the id, the same team
+                         takes it as the next request once the session is done
       --mock             demo mode: fake CLIs instead of real ones (uses no tokens)
       --yolo             skip every member's permission prompts (careful)
       --no-approve       run the agreed plan without asking for your approval
@@ -96,6 +101,9 @@ function parseArgs(argv) {
     else if (a === '--headless') o.headless = true;
     else if (a === '--no-mouse') o.mouse = false;
     else if (a === '--compare') o.compare = true;
+    else if (a === '--squash') o.squash = true;
+    else if (a === '--force') o.force = true;
+    else if (a === '--dry-run') o.dryRun = true;
     else if (a === '--sandbox') o.sandbox = true;
     else if (a === '--global') o.global = true;
     else if (a === '-d' || a === '--detach') o.detach = true;
@@ -344,6 +352,14 @@ async function main() {
     for (const s of list) console.log(`${s.id}  ${s.phase.padEnd(17)} ${hhmm(s.updatedAt)}  ${String(s.task).slice(0, 60)}${runningInfo(workspace, s.id) ? '  · running in the background' : ''}`);
     return;
   }
+  if (cmd === 'merge') return mergeCmd(workspace, rest[0], o);
+  if (cmd === 'clean') {
+    if (o.force && !rest[0]) throw new Error('--force removes work that is not merged, so name the session: gathercode clean <session> --force');
+    const r = await cleanSessions(workspace, { id: rest[0] ?? null, force: !!o.force, dryRun: !!o.dryRun });
+    console.log(formatClean(r, { dryRun: !!o.dryRun }));
+    if (rest[0] && !r.removed.length) process.exitCode = 1;
+    return;
+  }
   if (cmd === '__serve') return serveChild();
   if (cmd === 'attach') return attachCmd(workspace, rest[0], o);
   if (cmd === 'stop') return stopCmd(workspace, rest[0]);
@@ -372,6 +388,7 @@ async function main() {
   if (o.resume) engine = await TeamEngine.resume({ ...common, sessionId });
 
   const store = createStore(hub, { engine });
+  const nextTask = o.resume ? o.positional.join(' ').trim() : '';
   attachNotifier(hub, createNotifier(cfg.notify, { meta: { session: sessionId }, onError: (text) => store.dispatch({ type: 'ui/notice', level: 'warn', text }) }));
   const termsAccepted = o.mock || fs.existsSync(termsFile());
   const start = (eng) => {
@@ -414,10 +431,17 @@ async function main() {
   };
   if (!termsAccepted) store.dispatch({ type: 'ui/terms', text: TERMS });
   if (o.mock) store.dispatch({ type: 'ui/notice', text: 'Demo mode: running fake CLIs. The claude "work" account is rigged to run out of usage mid-task.' });
+  if (nextTask) nextRequest(engine, nextTask);
   if (startNow && termsAccepted) start(engine);
   else if (!o.resume) store.dispatch({ type: 'ui/notice', text: `${team.members.length} member${team.members.length === 1 ? '' : 's'} ready. Describe the task and press Enter (e.g. add a login page)` });
   await tui.done;
   process.exit(0);
+}
+
+// gathercode --resume <id> "task": the next request for a session that has its result
+function nextRequest(engine, text) {
+  if (engine.state.phase !== 'done') throw new Error(`Session ${engine.id} is not finished (${engine.state.phase}), so it cannot take the next request yet. Resume it without a task first.`);
+  engine.userMessage(text);
 }
 
 const termsFile = () => path.join(gathercodeHome(), 'accepted-terms');
@@ -524,6 +548,7 @@ async function headlessCmd(o, workspace, cfg) {
     await engine.close();
     hub.close();
   });
+  if (o.resume && task) nextRequest(engine, task);
   const st = o.resume ? await engine.settled() : await engine.start();
   await engine.close();
   hub.close();
@@ -741,6 +766,21 @@ async function attachCmd(root, idArg, o) {
   });
   await tui.done;
   process.exit(0);
+}
+
+// gathercode merge [id]: by the process that has the session, or here when nobody has
+async function mergeCmd(root, idArg, o) {
+  const id = idArg ?? listSessions(root).find((s) => s.phase === 'done')?.id;
+  if (!id) throw new Error('No finished session in this folder (see gathercode sessions).');
+  const info = runningInfo(root, id);
+  let r;
+  if (info) {
+    const c = await connectSession(info);
+    r = await c.engine.mergeResult({ squash: !!o.squash });
+    c.close();
+  } else r = await mergeSession(root, id, { squash: !!o.squash });
+  console.log(r.text);
+  if (!r.ok) process.exitCode = 1;
 }
 
 // gathercode stop [id]

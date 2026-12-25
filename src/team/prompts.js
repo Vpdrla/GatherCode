@@ -279,6 +279,21 @@ Your tasks: ${myTasks.map((t) => `${t.id} (${t.status})`).join(', ') || '(none)'
 Do not start work that is not assigned to you; if you have nothing to add, reply briefly or not at all. Write in ${langName(language)}.`;
 }
 
+// The work is finished and the user writes to one member: an answer, or a small change, without a plan.
+export function directPrompt({ me, task, text, mode, language }) {
+  return `${markers({ phase: 'direct', member: me.name })}
+You are "${me.name}". The team has finished this request:
+<<<
+${task}
+>>>
+The user now writes to you directly:
+<<<
+${text}
+>>>
+
+${mode === 'git' ? "Your folder holds the team's current result. " : ''}If it is a question, answer it. If it asks for a change, make it here yourself and check that it works; GatherCode adds what you change to the result. Nobody else is working now, so do not message teammates. Your reply is shown to the user in the team chat: keep it short, and write it in ${langName(language)}.`;
+}
+
 export function leadPrompt({ me, team, task, board, proposals = [], orphans = [], finishCheck = false, stall = '', exhausted = [], language }) {
   const extra = [proposals.length ? `[[GC:PROPOSALS=${proposals.map((p) => p.id).join(',')}]]` : '', orphans.length ? `[[GC:ORPHANS=${orphans.map((o) => o.id).join(',')}]]` : '', finishCheck ? '[[GC:FINISH_CHECK]]' : '', stall ? '[[GC:STALL]]' : '']
     .filter(Boolean)

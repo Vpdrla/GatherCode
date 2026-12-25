@@ -11,7 +11,8 @@ import { clip } from '../tools/common.js';
 import { extractJson } from '../util/json-extract.js';
 import { createBridgeHandlers } from '../bridge/handlers.js';
 import { startBridgeServer } from '../bridge/server.js';
-import { prepareMemberWorkspaces, createIntegration } from '../workspace/setup.js';
+import { prepareMemberWorkspaces, createIntegration, startNextRound, intoResult } from '../workspace/setup.js';
+import { mergeResult, resultBranch } from '../workspace/result.js';
 import { Injector } from '../workspace/inject.js';
 import { commitAll, mergeBranch, finishMerge, git, diffAgainst, filesWithMarkers, mergeInProgress } from '../workspace/git.js';
 import { validateTeam } from './config.js';
@@ -89,6 +90,16 @@ export class TeamEngine {
     this.injectorsDirty = false;
     this.waitWarned = new Set();
     this.pendingMail = []; // @messages sent before the run starts
+    // after a result: the user's next requests to the team (a new round) or to one member
+    this.round = 1;
+    this.earlier = null; // { task, report } of the round before
+    this.report = '';
+    this.hasResult = false; // the current round's result is there
+    this.queue = []; // [{ text, to }] waiting for their turn
+    this.directing = null; // the member answering the user directly
+    this.prUrl = null;
+    this.merged = null; // { into, tip, squash, at }: the last time the result went into your branch
+    this.open = true; // this process has the session open (see gathercode clean)
   }
 
   // ---- events / state -------------------------------------------------------------------------
@@ -375,13 +386,20 @@ export class TeamEngine {
   }
 
   // ---- kickoff / lead / plan -------------------------------------------------------------------
+  // The request as members read it: a later one also says what the team has already done.
+  #request({ report = false } = {}) {
+    if (!this.earlier) return this.task;
+    const about = report && this.earlier.report ? `\nThe report on it:\n${clip(this.earlier.report, 4000)}` : '';
+    return `${this.task}\n\n(This is a follow-up. The team has already finished an earlier request, and its result is in every member's folder: ${clip(this.earlier.task, 600)}${about})`;
+  }
+
   async #kickoff() {
     this.#phase('kickoff');
     const team = this.usableNames();
     await Promise.all(
       team.map(async (name) => {
         const m = this.members.get(name);
-        const r = await this.runTurn(m, P.kickoffPrompt({ task: this.task, me: m.spec, team, specs: this.#specsOf(team), language: this.language, wsMode: this.ws.mode, userNotes: this.userNotes, roles: this.roles }), { label: 'kickoff', reported: hasJson });
+        const r = await this.runTurn(m, P.kickoffPrompt({ task: this.#request(), me: m.spec, team, specs: this.#specsOf(team), language: this.language, wsMode: this.ws.mode, userNotes: this.userNotes, roles: this.roles }), { label: 'kickoff', reported: hasJson });
         if (r.stopped) return;
         if (!r.ok) {
           if (r.limited) this.#warn(`${name}: every account is out of usage; skipped the kickoff.`);
@@ -547,7 +565,7 @@ export class TeamEngine {
     const team = this.usableNames();
     const r = await this.runTurn(
       m,
-      P.planReviewPrompt({ task: this.task, me: m.spec, team, lead: this.state.lead, planText: planToText(plan), planJson: JSON.stringify({ stages: plan.stages, tasks: plan.tasks }, null, 2), round, language: this.language, roles: this.roles, earlier }),
+      P.planReviewPrompt({ task: this.#request(), me: m.spec, team, lead: this.state.lead, planText: planToText(plan), planJson: JSON.stringify({ stages: plan.stages, tasks: plan.tasks }, null, 2), round, language: this.language, roles: this.roles, earlier }),
       { label: 'plan_review', reported: hasJson },
     );
     if (!r.ok) {
@@ -566,7 +584,7 @@ export class TeamEngine {
     let round = 1;
     const team = () => this.usableNames();
     let { plan, rationale, size } = await this.#leadPlanTurn('plan_draft', round, (lead) =>
-      P.planDraftPrompt({ task: this.task, me: this.members.get(lead).spec, team: team(), specs: this.#specsOf(team()), kickoffs: this.kickoffs, language: this.language, wsMode: this.ws.mode, userNotes: this.userNotes, planning: this.team.planning, roles: this.roles }),
+      P.planDraftPrompt({ task: this.#request({ report: true }), me: this.members.get(lead).spec, team: team(), specs: this.#specsOf(team()), kickoffs: this.kickoffs, language: this.language, wsMode: this.ws.mode, userNotes: this.userNotes, planning: this.team.planning, roles: this.roles }),
     );
     this.#emit({ type: 'plan', by: this.state.lead, round, verdict: 'draft', plan, comments: rationale, size });
     let dissent = [];
@@ -585,7 +603,7 @@ export class TeamEngine {
       round++;
       const planJson = JSON.stringify({ stages: plan.stages, tasks: plan.tasks }, null, 2);
       ({ plan, rationale } = await this.#leadPlanTurn('plan_revise', round, (lead) =>
-        P.planRevisePrompt({ task: this.task, me: this.members.get(lead).spec, team: team(), planJson, objections, agreed: reviews.filter((r) => r.verdict === 'agree'), round, language: this.language, userNotes: this.userNotes }),
+        P.planRevisePrompt({ task: this.#request(), me: this.members.get(lead).spec, team: team(), planJson, objections, agreed: reviews.filter((r) => r.verdict === 'agree'), round, language: this.language, userNotes: this.userNotes }),
       ));
       earlier = { rationale, reviews };
       this.#emit({ type: 'plan', by: this.state.lead, round, verdict: 'revised', plan, comments: rationale });
@@ -596,7 +614,7 @@ export class TeamEngine {
   }
 
   async #afterPlan() {
-    if (this.team.approvePlan) {
+    if (this.team.approvePlan && !this.unattended) {
       this.#phase('awaiting_approval');
       this.#emit({ type: 'approval_needed', plan: this.#planSnapshot(), gate: this.team.gate, pr: this.team.pr });
       return this.state;
@@ -615,7 +633,7 @@ export class TeamEngine {
     try {
       const planJson = JSON.stringify(this.#planSnapshot(), null, 2);
       const { plan, rationale } = await this.#leadPlanTurn('approve_revise', 0, (lead) =>
-        P.approveRevisePrompt({ task: this.task, me: this.members.get(lead).spec, team: this.usableNames(), planJson, feedback: fb, language: this.language }),
+        P.approveRevisePrompt({ task: this.#request(), me: this.members.get(lead).spec, team: this.usableNames(), planJson, feedback: fb, language: this.language }),
       );
       this.board.setPlan(plan, { by: this.state.lead, final: true });
       this.#assignReviewers();
@@ -646,7 +664,7 @@ export class TeamEngine {
     try {
       do {
         this.pumpAgain = false;
-        if (this.state.phase === 'running') this.#pumpOnce();
+        if (this.state.phase === 'running' && !this.directing) this.#pumpOnce();
       } while (this.pumpAgain);
     } finally {
       this.pumping = false;
@@ -784,7 +802,7 @@ export class TeamEngine {
       const duties = [job.proposals.length && 'proposals', job.orphans.length && 'orphans', job.finishCheck && 'finish', job.stall && 'stall'].filter(Boolean);
       label = `lead:${duties.join('+')}`;
       const exhausted = this.specs().filter((s) => this.members.get(s.name)?.status === 'exhausted').map((s) => `${s.name} resumes ${hhmm(this.members.get(s.name).exhaustedUntil())}`);
-      prompt = P.leadPrompt({ me: m.spec, team, task: this.task, board: this.board, proposals: job.proposals, orphans: job.orphans, finishCheck: job.finishCheck, stall: job.stall, exhausted, language: this.language });
+      prompt = P.leadPrompt({ me: m.spec, team, task: this.#request(), board: this.board, proposals: job.proposals, orphans: job.orphans, finishCheck: job.finishCheck, stall: job.stall, exhausted, language: this.language });
     }
     // when is this turn's job handed in? Then a server the member left running does not hold the turn.
     const status = (id) => this.board.getTask(id)?.status;
@@ -1164,16 +1182,127 @@ export class TeamEngine {
       }
       const report = (await this.#summary({ branch, dir, conflicts })) + this.#checksReport() + this.#unmergedReport() + this.#solutionsReport();
       fs.mkdirSync(this.sessionDir, { recursive: true });
-      const reportPath = path.join(this.sessionDir, 'REPORT.md');
+      const reportPath = path.join(this.sessionDir, this.round > 1 ? `REPORT-${this.round}.md` : 'REPORT.md');
       fs.writeFileSync(reportPath, report);
+      this.report = clip(report, 8000);
       await this.#restoreInjected();
       const prUrl = this.team.pr && branch ? await this.#openPr({ branch, dir, report }) : null;
-      this.#emit({ type: 'final', report, branch, dir, mode: this.ws.mode, reportPath, unmerged: this.unmerged, prUrl });
+      this.#emit({ type: 'final', report, branch, dir, mode: this.ws.mode, reportPath, unmerged: this.unmerged, prUrl, round: this.round });
+      this.hasResult = true;
       this.#phase('done');
     } catch (e) {
       this.#fail(e);
     } finally {
       this.#saveNow();
+    }
+    this.#nextInQueue();
+  }
+
+  // ---- after a result ------------------------------------------------------------------------------
+  // What the user asks once there is a result: the team takes the next request, one member answers.
+  #nextInQueue() {
+    if (this.state.phase !== 'done' || this.directing || this.stopped || !this.queue.length) return;
+    const { text, to } = this.queue.shift();
+    const p = (to && this.members.has(to) ? this.#direct(to, text) : this.#nextRequest(text)).finally(() => {
+      this.jobs.delete(p);
+      this.#nextInQueue();
+    });
+    this.jobs.add(p);
+  }
+
+  // Members' folders brought to the result so far (and your own commits since).
+  async #fromResult() {
+    if (this.ws.mode !== 'git') return;
+    await this.#restoreInjected();
+    const kept = this.winner?.member;
+    const apart = new Set([...this.unmerged.map((u) => u.member), ...(this.compare ? Object.keys(this.ws.branches).filter((n) => n !== kept) : [])]);
+    for (const w of await startNextRound(this.ws, { apart })) this.#warn(w);
+    this.unmerged = [];
+    this.compare = false;
+  }
+
+  async #nextRequest(text) {
+    this.earlier = { task: this.task, report: this.report };
+    this.task = text;
+    this.round++;
+    this.hasResult = false;
+    this.finishRequested = false;
+    this.finishing = false;
+    this.finishSig = null;
+    this.stall = { sig: null, stage: 0, pending: '' };
+    this.kickoffs = {};
+    this.userNotes = [];
+    for (const c of [this.taskAttempts, this.checks, this.feedback, this.openMerges, this.failCount, this.msgWakes, this.capNotified, this.presented, this.orphanNotified, this.waitWarned, this.waitingAccount]) c.clear();
+    this.board.startOver();
+    // a member that failed gets another chance with a new request
+    for (const n of [...this.failed.keys()].filter((x) => this.members.has(x))) {
+      this.failed.delete(n);
+      this.board.members.push(n);
+      this.#emit({ type: 'member_back', member: n });
+    }
+    this.#emit({ type: 'task_set', task: text, round: this.round });
+    this.#phase('planning');
+    try {
+      await this.#fromResult();
+      this.refreshTrust();
+      if (this.team.planning === 'full') await this.#chooseLead();
+      else if (!this.#usable(this.state.lead)) await this.#chooseLead({ quick: true });
+      await this.#negotiate();
+      return await this.#afterPlan();
+    } catch (e) {
+      if (!this.stopped) this.#fail(e);
+    }
+    return this.state;
+  }
+
+  async #direct(name, text) {
+    const m = this.members.get(name);
+    this.directing = name;
+    this.#phase('running');
+    try {
+      await this.#fromResult();
+      const r = await this.runTurn(m, P.directPrompt({ me: m.spec, task: this.#request(), text, mode: this.ws.mode, language: this.language }), { label: 'direct', reported: (t) => !!t.trim() });
+      if (r.ok) this.#emit({ type: 'message', from: name, to: 'user', text: r.text.trim() || '(no answer)' });
+      else if (!r.stopped) this.#warn(`${name} could not answer: ${clip(r.error ?? '', 300)}`);
+      await this.#bringIn(name);
+    } catch (e) {
+      if (!this.stopped) this.#warn(`${name}: ${e.message}`);
+    } finally {
+      await this.#restoreInjected();
+      m.release();
+      this.directing = null;
+      if (!this.stopped) this.#phase('done');
+      this.#saveNow();
+    }
+  }
+
+  // /merge: the result into the branch your folder is on. → { ok, text }
+  async mergeResult({ squash = false } = {}) {
+    if (!this.hasResult || this.state.phase !== 'done') return { ok: false, text: 'There is no result yet: the team is still working on it.' };
+    if (this.ws.mode !== 'git') return { ok: false, text: 'Everyone worked in your folder (no git repository), so the result is already in your folder.' };
+    const r = await mergeResult({ root: this.root, branch: resultBranch(this.id), task: this.task, squash: !!squash, merged: this.merged });
+    if (r.ok) {
+      this.merged = { into: r.into, tip: r.tip, squash: !!squash, at: Date.now() };
+      this.#emit({ type: 'merged', into: r.into, files: r.files, squash: !!squash });
+      this.#saveNow();
+    }
+    return { ok: r.ok, text: r.text };
+  }
+
+  // What one member changed after the result was there, into the result.
+  async #bringIn(name) {
+    if (this.ws.mode !== 'git') return;
+    const { changed, conflicts } = await intoResult(this.ws, name, `gathercode(${name}): direct`);
+    const { branch, worktree } = this.ws.integration;
+    if (conflicts.length) {
+      this.unmerged.push({ member: name, branch: this.ws.branches[name], files: conflicts });
+      this.#warn(`${name}'s changes conflict with the result (${conflicts.join(', ')}) and stay on ${this.ws.branches[name]}.`);
+    } else if (changed) {
+      this.#emit({ type: 'result_changed', member: name, branch });
+      if (this.prUrl) {
+        const push = await git(['push', 'origin', `${branch}:${branch}`], worktree);
+        if (push.code !== 0) this.#warn(`Could not push ${name}'s changes to the pull request: ${clip(push.stderr.trim(), 200)}`);
+      }
     }
   }
 
@@ -1215,6 +1344,7 @@ export class TeamEngine {
     if ((await git(['remote', 'get-url', 'origin'], this.root)).code !== 0) return fail('this repository has no git remote "origin". Push the branch and open it yourself.');
     const push = await git(['push', '-u', 'origin', `${branch}:${branch}`], dir);
     if (push.code !== 0) return fail(`could not push ${branch} (${clip((push.stderr || push.stdout).trim(), 200)}).`);
+    if (this.prUrl) return this.prUrl; // a later request: the pull request that is there has it now
     const base = (await git(['rev-parse', '--abbrev-ref', 'HEAD'], this.root)).stdout.trim();
     const tasks = this.board.tasks.map((t) => `- ${t.id} ${t.title} (${t.owner}): ${t.status}${t.summary ? ` — ${clip(t.summary, 200)}` : ''}`).join('\n');
     const body = clip(`${this.task}\n\n## Tasks\n\n${tasks}\n\n${report}\n\n---\nOpened by GatherCode from session ${this.id}.`, 60_000);
@@ -1240,11 +1370,20 @@ export class TeamEngine {
     const url = /https?:\/\/\S+/.exec(r.out)?.[0] ?? null;
     if (r.code !== 0 || !url) return fail(`gh pr create did not work (${clip(r.out.trim(), 200) || `exit ${r.code}`}). The branch ${branch} is pushed; open the pull request on GitHub, or install and sign in to the GitHub CLI (gh auth login).`);
     this.#emit({ type: 'pr', url, branch });
+    this.prUrl = url;
     return url;
   }
 
   // What a member (or a task's owner) has changed so far, for /diff.
+  // result: what /merge would bring into your branch.
   async diff(target) {
+    if (target === 'result') {
+      if (!this.hasResult) return 'There is no result yet. /diff <member|task> shows what one member has changed so far.';
+      if (this.ws.mode !== 'git') return 'Everyone worked in your folder (no git repository), so the result is already there.';
+      const { worktree, branch } = await createIntegration(this.ws);
+      const from = (await git(['merge-base', 'HEAD', branch], this.root)).stdout.trim() || this.ws.start || this.ws.base;
+      return `The result (${branch}), next to your branch\n\n${await diffAgainst(worktree, from, { maxChars: 60_000 })}`;
+    }
     const t = this.board.getTask(String(target));
     const name = this.members.has(target) ? target : t?.owner;
     if (!name || !this.ws) return `No member or task named ${target}.`;
@@ -1260,7 +1399,7 @@ export class TeamEngine {
       if (!lead) break;
       if (lead !== this.state.lead) this.#setLead(lead, null, 'exhausted');
       const m = this.members.get(lead);
-      const r = await this.runTurn(m, P.summaryPrompt({ me: m.spec, team: this.usableNames(), task: this.task, board: this.board, branch, dir, mode: this.ws.mode, conflicts, language: this.language }), { label: 'summary', reported: (t) => !!t.trim() });
+      const r = await this.runTurn(m, P.summaryPrompt({ me: m.spec, team: this.usableNames(), task: this.#request(), board: this.board, branch, dir, mode: this.ws.mode, conflicts, language: this.language }), { label: 'summary', reported: (t) => !!t.trim() });
       if (r.ok && r.text.trim()) return r.text.trim() + '\n';
       if (r.stopped) break;
     }
@@ -1275,7 +1414,14 @@ export class TeamEngine {
     if (to) this.pausedMembers.delete(to);
     // while the plan waits for approval, plain text is a change request for the lead (same as the approval box)
     if (this.state.phase === 'awaiting_approval' && !to) return this.approve(t);
-    if (['running', 'paused', 'finishing'].includes(this.state.phase) && this.board.members.length) {
+    if (['stopped', 'error'].includes(this.state.phase)) return this.#warn(`The team is ${this.state.phase === 'stopped' ? 'stopped' : 'stopped by an error'}, so nobody reads this. Continue with /resume, then send it again.`);
+    // there is a result, or it is about to be there: this is the next thing to do
+    if (['done', 'finishing'].includes(this.state.phase) || this.directing) {
+      this.queue.push({ text: t, to });
+      if (this.state.phase !== 'done') this.#emit({ type: 'note', text: `${this.directing ? `${this.directing} is still answering` : 'The team is finishing'}; this comes right after.` });
+      return this.#nextInQueue();
+    }
+    if (['running', 'paused'].includes(this.state.phase) && this.board.members.length) {
       const target = to && this.board.members.includes(to) ? to : this.state.lead;
       this.board.addMessage({ from: 'user', to: target, text: to ? t : `[User instruction · whole team] ${t}` });
     } else if (to) this.pendingMail.push({ to, text: t });
@@ -1319,7 +1465,7 @@ export class TeamEngine {
     const m = this.members.get(name);
     return [
       '[GatherCode handoff] The previous account ran out of usage, so the work continues in a new conversation. Pick up from the situation below.',
-      `Request: ${this.task}`,
+      `Request: ${this.#request()}`,
       `Your (${name}) tasks:\n${mine.map((t) => `- ${t.id} ${t.title} (${t.status})${t.summary ? `: ${t.summary}` : ''}`).join('\n') || '- (none)'}`,
       m?.history?.length ? `What you said most recently:\n${m.history.slice(-2).join('\n---\n')}` : '',
       `Board:\n${planToText(this.board)}`,
@@ -1363,6 +1509,7 @@ export class TeamEngine {
       this.stop(name);
       for (let i = 0; i < 300 && m.status === 'running'; i++) await new Promise((r) => setTimeout(r, 100));
     }
+    if (this.state.phase === 'done' && !this.directing) await this.#fromResult();
     const { account, ...spec } = await m.attachStart();
     return { ...spec, label: m.tool.label, account: account?.name ?? null };
   }
@@ -1371,6 +1518,12 @@ export class TeamEngine {
     const m = this.members.get(name);
     if (!m) return false;
     m.attachEnd();
+    if (this.state.phase === 'done') {
+      // nothing to carry on with: what you two changed goes into the result
+      const p = this.#bringIn(name).catch((e) => this.#warn(e.message)).finally(() => (this.jobs.delete(p), this.#saveSoon()));
+      this.jobs.add(p);
+      return true;
+    }
     this.userMessage('(The user talked to you directly in your CLI via /attach. Take that conversation into account and carry on.)', name);
     return true;
   }
@@ -1396,7 +1549,7 @@ export class TeamEngine {
   // ---- persistence -------------------------------------------------------------------------------
   #toState() {
     const injectors = this.injectorsDirty ? [...new Set(Object.values(this.ws.injectors))].map((i) => i.snapshot()) : [];
-    const { mode, root, top, rel, base, sessionId, dirs, branches } = this.ws;
+    const { mode, root, top, rel, base, start, sessionId, dirs, branches } = this.ws;
     return {
       version: 1,
       id: this.id,
@@ -1419,7 +1572,14 @@ export class TeamEngine {
       openMerges: [...this.openMerges],
       compare: this.compare,
       winner: this.winner,
-      ws: { mode, root, top, rel, base, sessionId, dirs, branches },
+      round: this.round,
+      earlier: this.earlier,
+      report: this.report,
+      hasResult: this.hasResult,
+      prUrl: this.prUrl,
+      merged: this.merged,
+      pid: this.open ? process.pid : null,
+      ws: { mode, root, top, rel, base, start, sessionId, dirs, branches },
       injectors,
       savedAt: Date.now(),
     };
@@ -1452,6 +1612,7 @@ export class TeamEngine {
     const st = loadState(root, sessionId);
     const eng = new TeamEngine({ ...opts, id: st.id, task: st.task, team: st.team, root, language: opts.language ?? st.language });
     try {
+      if (st.cleaned) throw new Error(`Session ${st.id} was cleaned up (gathercode clean): its work folders are gone, so it cannot go on. Its report is in ${sessionDirFor(root, st.id)}.`);
       await eng.#setup(st);
       eng.kickoffs = st.kickoffs ?? {};
       eng.userNotes = st.userNotes ?? [];
@@ -1462,11 +1623,17 @@ export class TeamEngine {
       eng.openMerges = new Map(st.openMerges ?? []);
       eng.compare = st.compare ?? false;
       eng.winner = st.winner ?? null;
+      eng.round = st.round ?? 1;
+      eng.earlier = st.earlier ?? null;
+      eng.report = st.report ?? '';
+      eng.hasResult = st.hasResult ?? st.phase === 'done';
+      eng.prUrl = st.prUrl ?? null;
+      eng.merged = st.merged ?? null;
       eng.#emit({ type: 'session_resumed', id: st.id, from: st.phase });
       const lead = st.lead && eng.#usable(st.lead) ? st.lead : eng.nextLead(null);
       if (!lead) throw new Error('No team member can continue.');
       eng.#setLead(lead, null, lead === st.lead ? 'resumed' : 'exhausted');
-      if (st.phase === 'done') eng.#phase('done');
+      if (eng.hasResult) eng.#phase('done');
       else if (!eng.board.planFinal) {
         // stopped before a plan was agreed: plan again from the kickoff
         (async () => {
@@ -1499,6 +1666,7 @@ export class TeamEngine {
     this.timers.clear();
     await this.#restoreInjected();
     for (const m of this.members.values()) m.release();
+    this.open = false;
     this.#saveNow();
     await this.server?.close();
     this.server = null;

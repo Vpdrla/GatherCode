@@ -450,6 +450,15 @@ async function main() {
       await E.text(final);
       said = true;
       break;
+    case 'direct': {
+      const asked = /The user now writes to you directly:\n<<<\n([\s\S]*?)\n>>>/.exec(prompt)?.[1] ?? '';
+      const change = /\b(change|add|fix|make)\b/i.test(asked);
+      if (change) fs.writeFileSync(path.join(process.cwd(), `direct-${me}.md`), `${asked}\n`);
+      final = change ? `Changed as you asked: ${asked}` : `You asked: ${asked}`;
+      await E.text(final);
+      said = true;
+      break;
+    }
     case 'summary':
       final = '## Final report\n- The team finished the work as planned.';
       await E.text(final);

@@ -166,7 +166,16 @@ export function reduce(state, e) {
 
     // engine
     case 'task_set':
-      return { ...state, task: e.task };
+      // the next request of a session starts on an empty board
+      return e.round > 1 ? { ...state, task: e.task, final: null, board: { ...state.board, stages: [], tasks: [], proposals: [], dissent: [], final: false } } : { ...state, task: e.task };
+    case 'note':
+      return notice(state, e.text);
+    case 'result_changed':
+      return notice(state, `${who}'s changes are in the result (${e.branch}).`);
+    case 'merged':
+      return { ...state, final: state.final ? { ...state.final, merged: e.into } : null };
+    case 'member_back':
+      return withMember(state, who, (m) => ({ ...m, status: 'idle', failedReason: '' }));
     case 'engine_phase': {
       let s = { ...state, phase: e.phase };
       if (e.phase !== 'awaiting_approval') s = { ...s, overlays: { ...s.overlays, approval: null } };

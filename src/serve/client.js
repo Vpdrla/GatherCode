@@ -75,6 +75,9 @@ class RemoteEngine {
   resumeMember(name) {
     return this.call('resumeMember', [name]);
   }
+  mergeResult(opts = {}) {
+    return this.call('mergeResult', [opts]);
+  }
   applyTeam(team) {
     return this.call('applyTeam', [team]);
   }

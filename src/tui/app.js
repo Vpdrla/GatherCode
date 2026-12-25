@@ -16,6 +16,7 @@ const MOUSE = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
 const inside = (r, x, y) => r && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 
 const HINT = 'Message the lead · @name one member · / commands · Tab next member · Ctrl+G zoom';
+const DONE_HINT = 'What next? The same team goes on from this result · @name asks one member · /merge · /diff';
 const suggestRoom = (height) => (height >= 34 ? 8 : height >= 24 ? 6 : 4); // suggestion rows shown at once
 
 export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride, height: hOverride }) {
@@ -268,7 +269,7 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
   }
   layout.current = { main: { x: 0, y: mainTop, w: width, h: mainH }, chat: { x: 0, y: mainTop + mainH + finalH, w: width, h: chatH }, panes };
 
-  const hint = ov.approval ? 'Enter to approve · or type changes and press Enter' : ov.question ? 'Type your answer and press Enter' : state.phase === 'idle' && !state.task && actions.startTask ? 'Describe the task and press Enter' : HINT;
+  const hint = ov.approval ? 'Enter to approve · or type changes and press Enter' : ov.question ? 'Type your answer and press Enter' : state.phase === 'idle' && !state.task && actions.startTask ? 'Describe the task and press Enter' : state.phase === 'done' ? DONE_HINT : HINT;
   return html`<${Box} flexDirection="column" width=${width}>
     <${Header} state=${state} width=${width} />
     ${barH ? html`<${TeamBar} state=${state} width=${width} />` : null}

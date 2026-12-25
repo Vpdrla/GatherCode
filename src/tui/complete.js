@@ -29,7 +29,8 @@ export const COMMANDS = [
   { name: 'switch', args: '<member> <account>', about: 'move a member to another account' },
   { name: 'stop', args: '[member]', about: 'pause one member, or everything' },
   { name: 'lead', args: '<member>', about: 'make that member the lead' },
-  { name: 'diff', args: '<member|task>', about: 'what a member or task has changed so far' },
+  { name: 'diff', args: '[member|task]', about: 'the result, or what a member or task has changed so far' },
+  { name: 'merge', args: '[squash]', about: 'bring the result into your branch (squash: as one commit)' },
   { name: 'plan', about: 'the whole board' },
   { name: 'chat', about: 'the whole team chat, scrollable' },
   { name: 'focus', about: 'one member, large, with every line (Ctrl+G)' },
@@ -39,6 +40,7 @@ export const COMMANDS = [
   { name: 'skills', about: 'the skills members share' },
   { name: 'sessions', about: 'past sessions in this folder' },
   { name: 'resume', args: '[id]', about: 'continue a stopped session' },
+  { name: 'clean', about: 'remove work folders and branches of earlier runs you have merged' },
   { name: 'help', about: 'all commands and keys' },
   { name: 'quit', about: 'stop everything and leave' },
 ];
