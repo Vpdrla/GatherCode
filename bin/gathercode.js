@@ -27,7 +27,7 @@ import { startServeServer, readServeInfo, serveFile } from '../src/serve/server.
 import { connectSession } from '../src/serve/client.js';
 import { sandboxProblem, sandboxReady, sandboxChecks, buildImage } from '../src/sandbox.js';
 import { trustState, trustProject, forgetProject, formatRunnables } from '../src/trust.js';
-import { mergeSession, cleanSessions, formatClean } from '../src/workspace/result.js';
+import { mergeSession, cleanSessions, formatClean, resultBranch } from '../src/workspace/result.js';
 import { loadRoles, writeRole, removeRole, BUILTIN_ROLES } from '../src/roles.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -435,7 +435,17 @@ async function main() {
   if (startNow && termsAccepted) start(engine);
   else if (!o.resume) store.dispatch({ type: 'ui/notice', text: `${team.members.length} member${team.members.length === 1 ? '' : 's'} ready. Describe the task and press Enter (e.g. add a login page)` });
   await tui.done;
+  console.log(goodbye(engine, root, o));
   process.exit(0);
+}
+
+// The UI is gone from the screen: where the work is and how to go on.
+function goodbye(engine, root, o) {
+  if (!engine.ws || o.mock) return 'Bye.';
+  const id = engine.id;
+  if (!engine.hasResult) return `Session ${id} is not finished. Go on with: gathercode --resume ${id}`;
+  if (engine.ws.mode !== 'git') return `Session ${id} is done; the result is in ${root}. Go on with: gathercode --resume ${id}`;
+  return `Session ${id} is done; ${engine.merged ? `the result is in ${engine.merged.into}` : `the result is on ${resultBranch(id)}. Bring it into your branch with: gathercode merge ${id}`}\nGo on with: gathercode --resume ${id}`;
 }
 
 // gathercode --resume <id> "task": the next request for a session that has its result

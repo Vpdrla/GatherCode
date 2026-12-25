@@ -31,6 +31,7 @@ export const COMMANDS = [
   { name: 'lead', args: '<member>', about: 'make that member the lead' },
   { name: 'diff', args: '[member|task]', about: 'the result, or what a member or task has changed so far' },
   { name: 'merge', args: '[squash]', about: 'bring the result into your branch (squash: as one commit)' },
+  { name: 'usage', about: 'tokens and cost so far, by member and account' },
   { name: 'plan', about: 'the whole board' },
   { name: 'chat', about: 'the whole team chat, scrollable' },
   { name: 'focus', about: 'one member, large, with every line (Ctrl+G)' },

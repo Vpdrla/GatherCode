@@ -252,6 +252,8 @@ export function runCommand(cmd, ctx = {}) {
       return { action: { type: 'view', view: 'plan' } };
     case 'chat':
       return { action: { type: 'chat' } };
+    case 'usage':
+      return { action: { type: 'usage' } };
     case 'grid':
     case 'team-view':
       return { action: { type: 'view', view: 'team' } };
@@ -282,6 +284,7 @@ export function runCommand(cmd, ctx = {}) {
     }
     case 'stop':
       if (a0 && !has(a0)) return { notice: `No such member: ${a0}` };
+      if (!a0 && eng?.state?.phase === 'done') return { notice: 'Nothing is running: the result is there.' };
       eng?.stop?.(a0 ?? null);
       return { notice: a0 ? `Paused ${a0}. Send @${a0} a message to get them working again.` : 'Stopped all work. Continue later with /resume.' };
     case 'lead':

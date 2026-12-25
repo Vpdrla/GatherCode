@@ -248,6 +248,23 @@ A run usually goes like this, though the steps can overlap:
    committed: if a conflict can't be resolved during integration, that member's branch is left out and the report
    explains how to merge it yourself. With `pr`, the branch is pushed and a pull request is opened.
 
+### After a run
+
+The result is on its own branch, `gathercode/<session>/integration`; your checkout is as you left it. From there:
+
+- **Look at it:** `/diff` shows everything `/merge` would bring.
+- **Take it:** `/merge` brings it into the branch you're on, as a merge commit, and `/merge squash` as a single
+  commit. It stops if you have uncommitted changes, and if there's a conflict it changes nothing and says where.
+  Without the UI: `gathercode merge [session] [--squash]`.
+- **Ask for more:** just type it. The same members, who remember the work, take it as the next request: they start
+  from the result plus whatever you've committed since, plan it, and add to the same branch. Each round has its own
+  report (`REPORT-2.md`, …). Later: `gathercode --resume <session> "also add a dark mode"`.
+- **Ask one member:** `@name why did you…` gets an answer in the chat. If you ask for a change, that member makes it
+  and it goes into the result, without a plan, gate or review.
+- **Clean up:** every run leaves a folder and a branch per member. `gathercode clean` (or `/clean`) removes those of
+  runs whose result is in your branch and keeps the rest, saying why: not merged yet, not finished, open somewhere,
+  or holding work that is nowhere else. `--dry-run` only lists them. Reports stay.
+
 ### The screen
 
 - The UI takes the whole terminal, like vim or less: scrolling shows nothing from before you started it, and your
@@ -290,7 +307,9 @@ A run usually goes like this, though the steps can overlap:
 | `Esc` | Close a window · deny in the permission window |
 | `/` | Shows the commands (`↑` `↓` scroll through all of them); as you type, what can follow (subcommands, member, role, tool and account names) |
 | `Tab` / `Enter` on a suggestion | Take it (`↑` `↓` pick another) |
-| `↑` `↓` | Input history, or scroll long output such as `/help` and `/doctor` |
+| `↑` `↓` | Input history, or scroll long output such as `/help` and `/doctor`. In a text of several lines: move between them |
+| `←` `→`, `Home` `End` | Move in what you typed. `Ctrl`/`Alt` + `←` `→` by word; `Ctrl+W`, `Ctrl+U`, `Ctrl+K` cut a word, to the start, to the end |
+| `Alt+Enter`, `Ctrl+J`, or `\` then `Enter` | A new line. Pasted text keeps its lines and is never sent halfway |
 
 | Command | Action |
 |---|---|
@@ -300,7 +319,10 @@ A run usually goes like this, though the steps can overlap:
 | `/stop [name]` | Pause a member (send it an `@name` message to wake it up). Without a name, stops everything |
 | `/lead <name>` | Change the lead |
 | `/approve [changes]` | Approve the plan or request changes |
-| `/diff <name\|task>` | What that member (or the task's owner) has changed so far |
+| `/diff [name\|task]` | The result, next to your branch. With a name or task: what that member (or the task's owner) has changed so far |
+| `/merge [squash]` | Bring the result into the branch you're on (see [After a run](#after-a-run)) |
+| `/clean` | Remove the work folders and branches of earlier runs you've merged |
+| `/usage` | Tokens and cost so far, by member and by account (what each CLI reports; the cost is at API prices, which a subscription doesn't bill) |
 | `/team …`, `/account …` | Manage the team and accounts (`/account add` opens the sign-in) |
 | `/role give\|add\|edit\|show\|list\|remove` | Give members roles and write your own (see [Roles](#roles)) |
 | `/trust [yes\|remove]` | See the project's own MCP servers, hooks and plugins, and trust them for running members |
@@ -334,7 +356,8 @@ session, or `n` to deny.
 
 Each session is saved in `<workspace>/.gathercode/sessions/<session>/`: the board, each member's conversation id
 and account, the event log and the report. `gathercode --resume` reopens the latest session, and
-`gathercode --resume <session>` reopens a specific one. Work that's already finished is skipped.
+`gathercode --resume <session>` reopens a specific one. Work that's already finished is skipped, and a session that
+has its result takes your next request.
 
 ## Compare mode
 
@@ -569,7 +592,8 @@ this notice the first time you run it, and the team only starts once you accept 
 | An account looks signed out | `gathercode account login <tool> <name>` opens the sign-in again in the same folder |
 | agy accounts get mixed up on macOS/Windows | agy may store its login in the system keychain, so separate `HOME` folders aren't enough. Stick to one agy account there |
 | Work stops as "blocked" | Answer in the question window and your reply goes to the lead. You can also write `@lead-name …` |
-| Where's the result? | The finish banner shows the integration branch and the report path: `git log gathercode/<session>/integration` |
+| Where's the result? | On the branch `gathercode/<session>/integration`: `/merge` or `gathercode merge` brings it into yours (see [After a run](#after-a-run)) |
+| `.gathercode/worktrees` takes up space | `gathercode clean` removes what earlier runs left behind |
 | Not a git repository | All members work in the same folder, and the plan tries to keep their files apart. Run `git init` and make one commit to give each member its own worktree |
 | The screen looks broken | Use a terminal at least 80 columns wide (narrower terminals get a stacked layout) |
 | `--sandbox`: "image is not there yet" | Run `gathercode sandbox build` once, or set `sandbox.image` to your own image |

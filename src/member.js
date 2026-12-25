@@ -29,6 +29,7 @@ export class Member {
     this.account = null;
     this.sessionId = null;
     this.usage = { input: 0, output: 0, costUsd: 0 };
+    this.byAccount = {}; // the same, per account name
     this.history = [];
     this.turns = 0;
     this.current = null;
@@ -84,7 +85,7 @@ export class Member {
 
     const end = (r, status = 'idle') => {
       this.status = status;
-      this.#emit({ type: 'turn_end', turn, label, ok: r.ok, text: clip(r.text ?? '', 3000), error: r.error, usage: r.usage, total: { ...this.usage }, sessionId: this.sessionId, account: this.account?.name ?? null });
+      this.#emit({ type: 'turn_end', turn, label, ok: r.ok, text: clip(r.text ?? '', 3000), error: r.error, usage: r.usage, total: { ...this.usage }, turns: this.turns, accounts: structuredClone(this.byAccount), sessionId: this.sessionId, account: this.account?.name ?? null });
       return r;
     };
 
@@ -128,9 +129,11 @@ export class Member {
       this.current = null;
       if (r.leftRunning) this.#emit({ type: 'background_stopped', tasks: r.leftRunning });
       last = r;
-      this.usage.input += r.usage?.input ?? 0;
-      this.usage.output += r.usage?.output ?? 0;
-      this.usage.costUsd += r.usage?.costUsd ?? 0;
+      const mine = (this.byAccount[acct.name] ??= { input: 0, output: 0, costUsd: 0 });
+      for (const k of ['input', 'output', 'costUsd']) {
+        this.usage[k] += r.usage?.[k] ?? 0;
+        mine[k] += r.usage?.[k] ?? 0;
+      }
 
       if (r.ok) {
         if (autoUsed) this.autoModeOk.add(acct.id);

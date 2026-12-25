@@ -338,6 +338,12 @@ export class TeamEngine {
       if (saved) {
         m.sessionId = saved.sessionId ?? null;
         m.account = saved.account ? this.accounts.get(s.tool, saved.account) : null;
+        if (saved.usage) {
+          m.usage = saved.usage;
+          m.byAccount = saved.byAccount ?? {};
+          m.turns = saved.turns ?? 0;
+          this.#emit({ type: 'member_usage', member: s.name, total: { ...m.usage }, turns: m.turns, accounts: structuredClone(m.byAccount) });
+        }
       }
       this.members.set(s.name, m);
     }
@@ -1483,6 +1489,7 @@ export class TeamEngine {
       this.members.get(member).stop('user');
       return true;
     }
+    if (this.state.phase === 'done' && !this.directing) return false; // nothing runs; the next request can still come
     this.stopped = true;
     for (const m of this.members.values()) m.stop('user');
     for (const c of this.gateChildren) killTree(c);
@@ -1549,7 +1556,7 @@ export class TeamEngine {
   // ---- persistence -------------------------------------------------------------------------------
   #toState() {
     const injectors = this.injectorsDirty ? [...new Set(Object.values(this.ws.injectors))].map((i) => i.snapshot()) : [];
-    const { mode, root, top, rel, base, start, sessionId, dirs, branches } = this.ws;
+    const { mode, root, top, rel, base, start, on, sessionId, dirs, branches } = this.ws;
     return {
       version: 1,
       id: this.id,
@@ -1561,7 +1568,7 @@ export class TeamEngine {
       lead: this.state.lead,
       error: this.state.error,
       board: this.board.snapshot(),
-      members: Object.fromEntries([...this.members].map(([n, m]) => [n, { sessionId: m.sessionId, account: m.account?.name ?? null }])),
+      members: Object.fromEntries([...this.members].map(([n, m]) => [n, { sessionId: m.sessionId, account: m.account?.name ?? null, usage: m.usage, byAccount: m.byAccount, turns: m.turns }])),
       failed: [...this.failed],
       kickoffs: this.kickoffs,
       userNotes: this.userNotes,
@@ -1579,7 +1586,7 @@ export class TeamEngine {
       prUrl: this.prUrl,
       merged: this.merged,
       pid: this.open ? process.pid : null,
-      ws: { mode, root, top, rel, base, start, sessionId, dirs, branches },
+      ws: { mode, root, top, rel, base, start, on, sessionId, dirs, branches },
       injectors,
       savedAt: Date.now(),
     };

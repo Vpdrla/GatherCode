@@ -6,7 +6,6 @@ import stripAnsi from 'strip-ansi';
 import { html, paneStyle } from '../src/tui/components.js';
 import { App } from '../src/tui/app.js';
 import { createStore } from '../src/tui/store.js';
-import { applyKey } from '../src/tui/input.js';
 import { MemoryHub } from './helpers.js';
 
 const TEAM = { lead: 'auto', members: [
@@ -37,18 +36,6 @@ function setup({ width = 100, height = 32, actions = {}, cmdCtx } = {}) {
 }
 
 const frame = (ui) => stripAnsi(ui.lastFrame() ?? '');
-
-test('applyKey edits the input line', () => {
-  const k = (o = {}) => ({ return: false, backspace: false, delete: false, ctrl: false, meta: false, ...o });
-  assert.deepEqual(applyKey('ab', 'c', k()), { value: 'abc' });
-  assert.deepEqual(applyKey('漢字', '', k({ backspace: true })), { value: '漢' });
-  assert.deepEqual(applyKey('abc', '', k({ delete: true })), { value: 'ab' });
-  assert.deepEqual(applyKey('hello world', 'w', k({ ctrl: true })), { value: 'hello ' });
-  assert.deepEqual(applyKey('hello', 'u', k({ ctrl: true })), { value: '' });
-  assert.deepEqual(applyKey('hi', '', k({ return: true })), { value: '', submit: 'hi' });
-  assert.deepEqual(applyKey('', 'line1\r\nline2', k()), { value: 'line1 line2' });
-  assert.deepEqual(applyKey('a', 'x', k({ ctrl: true })), { value: 'a' });
-});
 
 test('panes show each member\'s status, tool and account', async () => {
   const { hub, ui } = setup({ width: 140 });

@@ -105,6 +105,37 @@ test('commits you made meanwhile are the base of the next request; a conflict wi
   }
 });
 
+test('on another branch now: its commits stay out of the result, and the user is told', async () => {
+  const { engine, hub, root } = makeEngine({ team: TEAM });
+  try {
+    await engine.start();
+    sh(root, 'checkout', '-q', '-b', 'something-else');
+    fs.writeFileSync(path.join(root, 'unrelated.md'), 'x\n');
+    sh(root, 'add', '-A');
+    sh(root, 'commit', '-q', '-m', 'unrelated');
+    engine.userMessage('next');
+    await until(() => finals(hub).length === 2, 'the second result');
+    assert.ok(!sh(root, 'ls-tree', '--name-only', finals(hub)[1].branch).includes('unrelated.md'));
+    assert.ok(hub.of('warning').some((w) => /started on main[\s\S]*something-else/.test(w.text)));
+  } finally {
+    await engine.close();
+  }
+});
+
+test('/stop when the run is done stops nothing, and the next request still works', async () => {
+  const { runCommand, parseInput } = await import('../src/tui/commands.js');
+  const { engine, hub } = makeEngine({ team: TEAM });
+  try {
+    await engine.start();
+    assert.match(runCommand(parseInput('/stop'), { engine }).notice, /Nothing is running/);
+    engine.stop();
+    engine.userMessage('go on');
+    await until(() => finals(hub).length === 2, 'the second result');
+  } finally {
+    await engine.close();
+  }
+});
+
 test('@name after the run: that member answers in the chat; what it changes goes into the result', async () => {
   const { engine, hub, root } = makeEngine({ team: TEAM });
   const store = createStore(hub, { engine });

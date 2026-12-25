@@ -47,6 +47,7 @@ export async function prepareMemberWorkspaces({ root, sessionId, names }) {
   const prefix = (await git(['rev-parse', '--show-prefix'], root)).stdout.trim().replace(/\/+$/, '');
   const rel = prefix ? path.join(...prefix.split('/')) : '';
   const base = (await git(['rev-parse', 'HEAD'], top)).stdout.trim();
+  const on = await branchOf(top);
   await ensureExcluded(top);
 
   const dirty = (await git(['status', '--porcelain'], top)).stdout.trim();
@@ -62,9 +63,10 @@ export async function prepareMemberWorkspaces({ root, sessionId, names }) {
     branches[name] = branch;
     injectors[name] = new Injector(dirs[name]);
   }
-  return { mode: 'git', root, top, rel, sessionId, base, start: base, dirs, branches, integration: null, injectors, warnings };
+  return { mode: 'git', root, top, rel, sessionId, base, start: base, on, dirs, branches, integration: null, injectors, warnings };
 }
 
+const branchOf = async (dir) => (await git(['symbolic-ref', '-q', '--short', 'HEAD'], dir)).stdout.trim(); // '' when detached
 const branchExists = async (top, branch) => (await git(['rev-parse', '-q', '--verify', `refs/heads/${branch}`], top)).code === 0;
 const headOf = async (dir) => (await git(['rev-parse', 'HEAD'], dir)).stdout.trim();
 
@@ -93,7 +95,10 @@ export async function createIntegration(ws) {
 export async function startNextRound(ws, { apart = new Set() } = {}) {
   const warnings = [];
   const { worktree } = await createIntegration(ws);
-  const mine = await mergeBranch(worktree, await headOf(ws.top));
+  const now = await branchOf(ws.top);
+  const elsewhere = ws.on !== undefined && now !== ws.on; // on another branch now: its commits are not for this result
+  const mine = elsewhere ? { ok: true } : await mergeBranch(worktree, await headOf(ws.top));
+  if (elsewhere) warnings.push(`This run started on ${ws.on || 'a detached HEAD'} and your folder is on ${now || 'a detached HEAD'} now, so the team goes on from its own result, without the commits there.`);
   if (!mine.ok) {
     await git(['merge', '--abort'], worktree);
     warnings.push(`The commits on your branch conflict with the team's result${mine.conflicts.length ? ` (${mine.conflicts.join(', ')})` : ''}, so the team goes on from its own result without them.`);

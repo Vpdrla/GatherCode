@@ -23,6 +23,8 @@ function newMember(spec) {
     lines: [],
     subagents: {},
     usage: { input: 0, output: 0, costUsd: 0 },
+    turns: 0,
+    byAccount: {}, // account name → the usage of it
     currentLabel: '',
     currentTasks: [],
     resetAt: null,
@@ -174,6 +176,8 @@ export function reduce(state, e) {
       return notice(state, `${who}'s changes are in the result (${e.branch}).`);
     case 'merged':
       return { ...state, final: state.final ? { ...state.final, merged: e.into } : null };
+    case 'member_usage':
+      return withMember(state, who, (m) => ({ ...m, usage: e.total, turns: e.turns, byAccount: e.accounts }));
     case 'member_back':
       return withMember(state, who, (m) => ({ ...m, status: 'idle', failedReason: '' }));
     case 'engine_phase': {
@@ -276,7 +280,7 @@ export function reduce(state, e) {
       return withMember(state, who, (m) => pushLine({ ...m, status: 'running', currentLabel: e.label ?? '', account: e.account ?? m.account, turnStartedAt: e.ts ?? Date.now(), lastOutputAt: e.ts ?? Date.now(), background: [], waiting: false }, { kind: 'turn', text: e.label ?? '' }));
     case 'turn_end':
       return withMember(state, who, (m) => {
-        const next = { ...m, status: m.status === 'running' ? 'idle' : m.status, currentLabel: '', usage: e.total ?? m.usage, account: e.account ?? m.account, turnStartedAt: null, background: [], waiting: false };
+        const next = { ...m, status: m.status === 'running' ? 'idle' : m.status, currentLabel: '', usage: e.total ?? m.usage, turns: e.turns ?? m.turns, byAccount: e.accounts ?? m.byAccount, account: e.account ?? m.account, turnStartedAt: null, background: [], waiting: false };
         return !e.ok && e.error ? pushLine(next, { kind: 'error', text: clip(e.error, 400) }) : next;
       });
     case 'work_tasks':
