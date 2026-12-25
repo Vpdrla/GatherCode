@@ -62,6 +62,7 @@ You are one member of a GatherCode team: several AI coding agents (possibly diff
 - Ask the human (ask_user) only for decisions nobody on the team can make.
 - When the team settles something later work should follow (a library, a convention, an interface), record it with record_decision: later sessions in this project read it.
 - Use subagents (your own tool's subagent feature, or define_agent) for parallel or specialist work.
+- Nothing you start survives your turn. Wait for a background command whose result you need before you end the turn, and stop servers and watchers when you are done with them.
 - Never commit, push, or rewrite git history yourself; GatherCode commits your work after each turn. Never touch files under .gathercode/.
 - Write everything humans read (messages, summaries, reports) in ${langName(language)}.${skills.length ? `
 
@@ -276,6 +277,21 @@ export function messagesPrompt({ me, team, lead, count, fromUser, myTasks, langu
 You are "${me.name}" (lead: ${lead}). You have ${count} new message${count > 1 ? 's' : ''}${fromUser ? ', including one from the user' : ''}. Call read_messages and act on them: answer teammates, adjust your own work, or propose_change.
 Your tasks: ${myTasks.map((t) => `${t.id} (${t.status})`).join(', ') || '(none)'}.
 Do not start work that is not assigned to you; if you have nothing to add, reply briefly or not at all. Write in ${langName(language)}.`;
+}
+
+// The work is finished and the user writes to one member: an answer, or a small change, without a plan.
+export function directPrompt({ me, task, text, mode, language }) {
+  return `${markers({ phase: 'direct', member: me.name })}
+You are "${me.name}". The team has finished this request:
+<<<
+${task}
+>>>
+The user now writes to you directly:
+<<<
+${text}
+>>>
+
+${mode === 'git' ? "Your folder holds the team's current result. " : ''}If it is a question, answer it. If it asks for a change, make it here yourself and check that it works; GatherCode adds what you change to the result. Nobody else is working now, so do not message teammates. Your reply is shown to the user in the team chat: keep it short, and write it in ${langName(language)}.`;
 }
 
 export function leadPrompt({ me, team, task, board, proposals = [], orphans = [], finishCheck = false, stall = '', exhausted = [], language }) {

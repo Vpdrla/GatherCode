@@ -45,6 +45,15 @@ export class Board {
     this.#emit({ kind: 'plan', by, final });
   }
 
+  // The next request: an empty plan, nothing left to decide, and no old mail to wake anybody.
+  startOver() {
+    this.stages = [];
+    this.tasks = [];
+    this.planFinal = false;
+    this.proposals = this.proposals.filter((p) => p.status !== 'pending');
+    for (const m of this.messages) for (const n of this.members) m.readBy.add(n);
+  }
+
   getTask(id) {
     return this.tasks.find((t) => t.id === id) ?? null;
   }

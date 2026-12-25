@@ -71,7 +71,8 @@ export default {
 
   async prepare(ctx) {
     const d = path.join(ctx.sessionDir, 'members', ctx.member);
-    const mcpServers = { ...(ctx.mcpServers ?? {}), gathercode: { type: 'stdio', ...ctx.bridge } };
+    // alwaysLoad: the team's tools are there from the start, not behind Claude Code's tool search
+    const mcpServers = { ...(ctx.mcpServers ?? {}), gathercode: { type: 'stdio', ...ctx.bridge, alwaysLoad: true } };
     const hook = `"${ctx.node ?? process.execPath}" "${MAIL_HOOK}"`;
     const out = {
       mcpConfigPath: writeFile(path.join(d, 'mcp.json'), JSON.stringify({ mcpServers }, null, 2)),

@@ -23,6 +23,8 @@ function newMember(spec) {
     lines: [],
     subagents: {},
     usage: { input: 0, output: 0, costUsd: 0 },
+    turns: 0,
+    byAccount: {}, // account name → the usage of it
     currentLabel: '',
     currentTasks: [],
     resetAt: null,
@@ -31,6 +33,8 @@ function newMember(spec) {
     scroll: 0,
     turnStartedAt: null, // when the current turn began
     lastOutputAt: null, // when the member last showed anything (text, thinking, a tool)
+    background: [], // commands it runs in the background
+    waiting: false, // it has answered and only waits for those
   };
 }
 
@@ -118,11 +122,12 @@ function closeOverlay(state, which, id) {
 // ---- reducer -----------------------------------------------------------------------------------
 export function reduce(state, e) {
   const who = e.member;
-  if (who && OUTPUT.has(e.type) && state.members[who]) state = withMember(state, who, (m) => ({ ...m, lastOutputAt: e.ts ?? Date.now() }));
+  if (who && OUTPUT.has(e.type) && state.members[who]) state = withMember(state, who, (m) => ({ ...m, lastOutputAt: e.ts ?? Date.now(), waiting: false }));
   switch (e.type) {
     // UI actions
-    case 'ui/team': {
-      // a team change from the UI: members on screen take their new roles, model and accounts
+    case 'ui/team':
+    case 'team_changed': {
+      // a team change from this UI or another one: members on screen take their new roles, model and accounts
       const members = { ...state.members };
       for (const s of e.members ?? []) {
         const cur = members[s.name];
@@ -163,7 +168,18 @@ export function reduce(state, e) {
 
     // engine
     case 'task_set':
-      return { ...state, task: e.task };
+      // the next request of a session starts on an empty board
+      return e.round > 1 ? { ...state, task: e.task, final: null, board: { ...state.board, stages: [], tasks: [], proposals: [], dissent: [], final: false } } : { ...state, task: e.task };
+    case 'note':
+      return notice(state, e.text);
+    case 'result_changed':
+      return notice(state, `${who}'s changes are in the result (${e.branch}).`);
+    case 'merged':
+      return { ...state, final: state.final ? { ...state.final, merged: e.into } : null };
+    case 'member_usage':
+      return withMember(state, who, (m) => ({ ...m, usage: e.total, turns: e.turns, byAccount: e.accounts }));
+    case 'member_back':
+      return withMember(state, who, (m) => ({ ...m, status: 'idle', failedReason: '' }));
     case 'engine_phase': {
       let s = { ...state, phase: e.phase };
       if (e.phase !== 'awaiting_approval') s = { ...s, overlays: { ...s.overlays, approval: null } };
@@ -261,10 +277,10 @@ export function reduce(state, e) {
 
     // member lifecycle
     case 'turn_start':
-      return withMember(state, who, (m) => pushLine({ ...m, status: 'running', currentLabel: e.label ?? '', account: e.account ?? m.account, turnStartedAt: e.ts ?? Date.now(), lastOutputAt: e.ts ?? Date.now() }, { kind: 'turn', text: e.label ?? '' }));
+      return withMember(state, who, (m) => pushLine({ ...m, status: 'running', currentLabel: e.label ?? '', account: e.account ?? m.account, turnStartedAt: e.ts ?? Date.now(), lastOutputAt: e.ts ?? Date.now(), background: [], waiting: false }, { kind: 'turn', text: e.label ?? '' }));
     case 'turn_end':
       return withMember(state, who, (m) => {
-        const next = { ...m, status: m.status === 'running' ? 'idle' : m.status, currentLabel: '', usage: e.total ?? m.usage, account: e.account ?? m.account, turnStartedAt: null };
+        const next = { ...m, status: m.status === 'running' ? 'idle' : m.status, currentLabel: '', usage: e.total ?? m.usage, turns: e.turns ?? m.turns, byAccount: e.accounts ?? m.byAccount, account: e.account ?? m.account, turnStartedAt: null, background: [], waiting: false };
         return !e.ok && e.error ? pushLine(next, { kind: 'error', text: clip(e.error, 400) }) : next;
       });
     case 'work_tasks':
@@ -304,6 +320,12 @@ export function reduce(state, e) {
       return withMember(state, who, (m) => pushLine(m, { kind: 'tool_result', text: clip(String(e.output ?? '').split('\n')[0], 200), ok: e.ok !== false, sub: e.sub }));
     case 'subagent':
       return withMember(state, who, (m) => pushLine({ ...m, subagents: { ...m.subagents, [e.id]: { name: e.name, task: e.task, status: e.status } } }, { kind: 'subagent', text: `${e.name}${e.task ? ` · ${clip(e.task, 100)}` : ''}`, status: e.status }));
+    case 'background':
+      return withMember(state, who, (m) => ({ ...m, background: e.tasks ?? [], waiting: m.waiting && !!e.tasks?.length }));
+    case 'result':
+      return withMember(state, who, (m) => ({ ...m, waiting: m.background.length > 0 }));
+    case 'background_stopped':
+      return withMember(state, who, (m) => pushLine(m, { kind: 'notice', text: `Its turn is over, so what it left running was stopped: ${(e.tasks ?? []).join(', ')}` }));
     case 'stderr':
       return state;
     default:

@@ -29,6 +29,17 @@ export class AccountStore {
     }
   }
 
+  // Accounts another GatherCode process registered since this one started (the UI attached to a run).
+  refresh() {
+    let saved = [];
+    try {
+      saved = JSON.parse(fs.readFileSync(this.file, 'utf8')).accounts ?? [];
+    } catch {
+      /* nothing saved, or being written: keep what we have */
+    }
+    for (const a of saved) if (!this.get(a.tool, a.name)) this.accounts.push(this.#hydrate(a));
+  }
+
   #hydrate(a) {
     const system = a.system === true && !!TOOLS[a.tool]?.systemDir;
     const dir = system ? TOOLS[a.tool].systemDir({ home: this.userHome, env: this.env }) : path.join(this.home, 'accounts', `${a.tool}-${safe(a.name)}`);

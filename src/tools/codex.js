@@ -5,8 +5,10 @@ import { has, writeFile } from './shared.js';
 
 const q = (s) => JSON.stringify(String(s));
 
+// default_tools_approval_mode: `codex exec` has nobody to ask, so a call that needs approval is cancelled,
+// GatherCode's own tools included. These servers are GatherCode's and the ones you configured for the team.
 function tomlServer(name, { command, args = [], env = {} }) {
-  let t = `[mcp_servers.${name}]\ncommand = ${q(command)}\nargs = [${args.map(q).join(', ')}]\n`;
+  let t = `[mcp_servers.${name}]\ncommand = ${q(command)}\nargs = [${args.map(q).join(', ')}]\ndefault_tools_approval_mode = "approve"\n`;
   const keys = Object.keys(env);
   if (keys.length) t += `\n[mcp_servers.${name}.env]\n${keys.map((k) => `${k} = ${q(env[k])}`).join('\n')}\n`;
   return t;
@@ -48,10 +50,9 @@ export default {
     if (!o.untrusted && has(flags, '--trust')) a.push('--trust');
     if (o.permission === 'yolo') {
       if (has(flags, '--dangerously-bypass-approvals-and-sandbox')) a.push('--dangerously-bypass-approvals-and-sandbox');
-    } else {
-      if (has(flags, '--sandbox')) a.push('-s', 'workspace-write');
-      if (has(flags, '--approve-for-me')) a.push('--approve-for-me');
-    }
+    } else if (flags?.has('--approve-for-me')) {
+      a.push('--approve-for-me'); // Codex reviews risky actions itself, in the workspace-write sandbox; it refuses -s next to it
+    } else if (has(flags, '--sandbox')) a.push('-s', 'workspace-write');
     a.push(...(o.extraArgs ?? []));
     if (o.sessionId) a.push('resume', o.sessionId);
     a.push('-');

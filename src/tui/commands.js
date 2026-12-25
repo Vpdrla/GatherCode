@@ -1,4 +1,5 @@
 // Input line parsing and slash commands.
+import { cleanSessions, formatClean } from '../workspace/result.js';
 import { normalizeMember, validateTeam } from '../team/config.js';
 import { TOOLS } from '../tools/index.js';
 import { loadRoles, writeRole, removeRole, BUILTIN_ROLES } from '../roles.js';
@@ -51,10 +52,18 @@ function teamOp(ctx, mutate, okText) {
   next.members = next.members.map(normalizeMember);
   ctx.team = next;
   ctx.saveTeam?.(next);
-  const later = ctx.engine?.applyTeam?.(next) ?? [];
-  const running = ctx.engine && ['running', 'kickoff', 'planning', 'awaiting_approval', 'paused'].includes(ctx.engine.state?.phase);
-  const when = !running ? '' : later.length ? `\n(${later.join(', ')}: from the next run. Other changes apply from each member's next turn.)` : "\n(Applies from each member's next turn.)";
-  return { notice: `${okText}${v.warnings.length ? `\n${v.warnings.join('\n')}` : ''}${when}`, team: next };
+  const text = `${okText}${v.warnings.length ? `\n${v.warnings.join('\n')}` : ''}`;
+  const running = ctx.engine && !['idle', 'error', 'stopped'].includes(ctx.engine.state?.phase);
+  const when = (later) => (!running ? '' : later?.length ? `(${later.join(', ')}: from the next run. Other changes apply from each member's next turn.)` : "(Applies from each member's next turn.)");
+  let r;
+  try {
+    r = ctx.engine?.applyTeam?.(next) ?? [];
+  } catch (e) {
+    return { notice: `${text}\nSaved, but the running team did not take it: ${e.message}`, team: next };
+  }
+  // attached to a background run: the team is in another process, so say it once that one has answered
+  if (typeof r.then === 'function') return { later: r.then((l) => [text, when(l)].filter(Boolean).join('\n'), (e) => `${text}\nSaved, but the running team did not take it: ${e.message}`), team: next };
+  return { notice: [text, when(r)].filter(Boolean).join('\n'), team: next };
 }
 
 function team(cmd, ctx) {
@@ -243,6 +252,8 @@ export function runCommand(cmd, ctx = {}) {
       return { action: { type: 'view', view: 'plan' } };
     case 'chat':
       return { action: { type: 'chat' } };
+    case 'usage':
+      return { action: { type: 'usage' } };
     case 'grid':
     case 'team-view':
       return { action: { type: 'view', view: 'team' } };
@@ -273,6 +284,7 @@ export function runCommand(cmd, ctx = {}) {
     }
     case 'stop':
       if (a0 && !has(a0)) return { notice: `No such member: ${a0}` };
+      if (!a0 && eng?.state?.phase === 'done') return { notice: 'Nothing is running: the result is there.' };
       eng?.stop?.(a0 ?? null);
       return { notice: a0 ? `Paused ${a0}. Send @${a0} a message to get them working again.` : 'Stopped all work. Continue later with /resume.' };
     case 'lead':
@@ -291,8 +303,15 @@ export function runCommand(cmd, ctx = {}) {
     case 'resume':
       return { action: { type: 'resume', id: a0 ?? null } };
     case 'diff':
-      if (!a0) return { notice: 'Usage: /diff <member|task>' };
-      return { action: { type: 'diff', target: a0 } };
+      return { action: { type: 'diff', target: a0 ?? 'result' } };
+    case 'merge': {
+      if (a0 && a0 !== 'squash') return { notice: 'Usage: /merge [squash]' };
+      if (!eng?.mergeResult) return { notice: 'No task has started yet.' };
+      return { later: eng.mergeResult({ squash: a0 === 'squash' }).then((r) => r.text, (e) => e.message) };
+    }
+    case 'clean':
+      // other runs of this folder; this one is open
+      return { later: cleanSessions(ctx.root ?? process.cwd(), { except: eng?.id ? [eng.id] : [] }).then(formatClean, (e) => e.message) };
     default:
       return { notice: `Unknown command: /${cmd.name} (see /help)` };
   }

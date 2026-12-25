@@ -40,7 +40,7 @@ export function listSessions(root) {
       try {
         const file = statePath(root, id);
         const st = JSON.parse(fs.readFileSync(file, 'utf8'));
-        return { id, task: st.task, phase: st.phase, updatedAt: fs.statSync(file).mtimeMs };
+        return { id, task: st.task, phase: st.cleaned ? 'cleaned' : st.phase, updatedAt: fs.statSync(file).mtimeMs };
       } catch {
         return null;
       }

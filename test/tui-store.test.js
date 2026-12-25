@@ -198,6 +198,23 @@ test('the activity line: a spinner, who is working and for how long, and who has
   assert.deepEqual(activityLine(s, now, 0, 100), []);
 });
 
+test('a member that has answered and waits for a background command says so', async () => {
+  const { activityLine } = await import('../src/tui/components.js');
+  const t0 = 1_000_000;
+  const events = [
+    { type: 'turn_start', member: 'cl', label: 'work', ts: t0 },
+    { type: 'background', member: 'cl', tasks: ['npm test'] },
+  ];
+  const line = (s) => activityLine(s, t0 + 200_000, 0, 200).map((x) => x.text).join('');
+  assert.match(line(run(events)), /working on tasks/, 'still at work itself');
+  const waiting = run([...events, { type: 'result', member: 'cl', ok: true, text: 'Tests are running.' }]);
+  assert.match(line(waiting), /cl waiting for npm test 3m 20s$/, 'and is not called quiet');
+  const after = run([...events, { type: 'result', member: 'cl', ok: true }, { type: 'background', member: 'cl', tasks: [] }, { type: 'text', member: 'cl', text: 'All pass.' }]);
+  assert.doesNotMatch(line(after), /waiting for/);
+  const cut = run([...events, { type: 'background_stopped', member: 'cl', tasks: ['npm run dev'] }, { type: 'turn_end', member: 'cl', ok: true }]);
+  assert.match(cut.members.cl.lines.at(-1).text, /was stopped: npm run dev/);
+});
+
 test('ui actions: focus cycle, view, notices', () => {
   let s = s0();
   s = reduce(s, { type: 'ui/focusNext', dir: 1 });

@@ -1,8 +1,9 @@
 // Presentational pieces of the terminal UI (Ink + htm, no build step).
 import React from 'react';
 import htm from 'htm';
-import { Box, Text } from 'ink';
+import { Box, Text, useBoxMetrics, useCursor, useStdout } from 'ink';
 import { paneOrder, toolLabel } from './colors.js';
+import { inputRows } from './input.js';
 import { cells, fitCells, wrapCells, wrapSegments } from './text.js';
 
 export const html = htm.bind(React.createElement);
@@ -41,7 +42,7 @@ function currentStage(board) {
 }
 
 // What a member is doing, in words (the engine's turn labels are internal).
-const LABELS = { kickoff: 'getting started', plan_draft: 'drafting the plan', plan_review: 'reviewing the plan', plan_revise: 'revising the plan', approve_revise: 'revising the plan', work: 'working on tasks', review: 'reviewing', messages: 'reading messages', conflict: 'fixing a merge conflict', summary: 'writing the summary', compare: 'comparing solutions' };
+const LABELS = { kickoff: 'getting started', plan_draft: 'drafting the plan', plan_review: 'reviewing the plan', plan_revise: 'revising the plan', approve_revise: 'revising the plan', work: 'working on tasks', review: 'reviewing', messages: 'reading messages', conflict: 'fixing a merge conflict', summary: 'writing the summary', compare: 'comparing solutions', direct: 'answering you' };
 const DUTIES = { proposals: 'proposals', orphans: 'assigning tasks', finish: 'checking if done', stall: 'unblocking' };
 export function labelText(label = '') {
   const l = String(label);
@@ -123,7 +124,7 @@ export function displayRows(lines, max, scroll = 0, { compact = false, hide = ''
   if (compact) lines = compactLines(lines, String(hide).trim());
   for (let i = lines.length - 1; i >= 0 && rows.length < max + scroll; i--) {
     const l = lines[i];
-    const parts = (lineText(l) + (l.times ? ` (×${l.times})` : '')).split('\n');
+    const parts = (lineText(l).replace(/\n+$/, '') + (l.times ? ` (×${l.times})` : '')).split('\n');
     const tool = l.kind === 'tool' || l.kind === 'tool_result' || l.kind === 'subagent';
     const wrapped = width > 0 ? parts.flatMap((p) => (p ? wrapCells(p, width, { maxRows: compact && tool ? 2 : Infinity, indent: tool ? '    ' : l.sub ? '  │ ' : '' }) : [''])) : parts;
     for (let j = wrapped.length - 1; j >= 0 && rows.length < max + scroll; j--) rows.unshift({ key: `${i}.${j}`, text: wrapped[j], style: LINE_STYLE[l.kind] ?? {} });
@@ -260,6 +261,7 @@ export function ChatPane({ chat, height, width, colors, scroll = 0 }) {
 // for how long, and who has shown nothing for a while (a member can be busy, or stuck).
 export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const QUIET_MS = 120_000;
+const clipTo = (s, w) => fitCells(String(s ?? '').replace(/\s+/g, ' '), w);
 export function elapsed(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
   if (s < 60) return `${s}s`;
@@ -267,7 +269,7 @@ export function elapsed(ms) {
   if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
-const IDLE_LINE = { awaiting_approval: ['Waiting for you to approve the plan (Enter)', 'yellow'], paused: ['Waiting for usage to come back', 'magenta'], done: ['Done', 'green'], error: ['Stopped with an error', 'red'], stopped: ['Stopped', 'gray'] };
+const IDLE_LINE = { awaiting_approval: ['Waiting for you to approve the plan (Enter)', 'yellow'], paused: ['Waiting for usage to come back', 'magenta'], done: ['Done: type the next request, or @name to ask one member', 'green'], error: ['Stopped with an error', 'red'], stopped: ['Stopped', 'gray'] };
 
 export function activityLine(state, now, frame, width) {
   const busy = Object.values(state.members ?? {}).filter((m) => m.status === 'running').sort((a, b) => (a.turnStartedAt ?? now) - (b.turnStartedAt ?? now));
@@ -277,8 +279,8 @@ export function activityLine(state, now, frame, width) {
   }
   const colors = state.colors ?? {};
   const spin = { text: SPINNER[frame % SPINNER.length], color: 'cyan' };
-  const doing = (m) => (m.currentLabel === 'work' && m.currentTasks?.length ? `working on ${m.currentTasks.join(',')}` : labelText(m.currentLabel) || 'working');
-  const quiet = (m) => (m.lastOutputAt && now - m.lastOutputAt >= QUIET_MS ? now - m.lastOutputAt : 0);
+  const doing = (m) => (m.waiting ? `waiting for ${clipTo(m.background[0], 40)}` : m.currentLabel === 'work' && m.currentTasks?.length ? `working on ${m.currentTasks.join(',')}` : labelText(m.currentLabel) || 'working');
+  const quiet = (m) => (!m.waiting && m.lastOutputAt && now - m.lastOutputAt >= QUIET_MS ? now - m.lastOutputAt : 0);
   // fullest form that fits: what each one is doing, then only names and times, then a count
   const forms = [
     (m) => [{ text: m.name, color: colors[m.name], bold: true }, { text: ` ${doing(m)} ${elapsed(now - (m.turnStartedAt ?? now))}` }, ...(quiet(m) ? [{ text: `, no output for ${elapsed(quiet(m))}`, color: 'yellow' }] : [])],
@@ -306,12 +308,31 @@ export function ActivityLine({ state, width }) {
   return html`<${Box} width=${width} height=${1}><${Text} wrap="truncate-end">${segs.map((x, i) => html`<${Text} key=${i} color=${x.color} bold=${!!x.bold}>${x.text}</${Text}>`)}</${Text}></${Box}>`;
 }
 
-export function InputLine({ value, hint, width }) {
-  return html`<${Box} width=${width} borderStyle="single" borderColor="gray" borderLeft=${false} borderRight=${false} borderBottom=${false}>
-    <${Text} color="green">› </${Text}>
-    <${Text} wrap="truncate-start">${value}</${Text}>
-    <${Text} inverse> </${Text}>
-    ${value ? null : html`<${Text} dimColor wrap="truncate-end">  ${hint}</${Text}>`}
+// What you type, in up to INPUT_ROWS rows. On a terminal its own cursor is put where you type: input
+// methods (Korean, Japanese, Chinese) show the character being composed at that place.
+export const INPUT_ROWS = 6;
+export function InputLine({ value, cursor = Array.from(value).length, hint, width }) {
+  const r = inputRows(value, cursor, width - 2, INPUT_ROWS);
+  const { stdout } = useStdout();
+  const real = !!stdout?.isTTY;
+  const ref = React.useRef(null);
+  const box = useBoxMetrics(ref);
+  const { setCursorPosition } = useCursor();
+  setCursorPosition(real && box.hasMeasured ? { x: 2 + r.x, y: box.top + 1 + r.row } : undefined);
+  // the character under the cursor, drawn reversed where there is no terminal cursor
+  const split = (text) => {
+    let used = 0;
+    const c = Array.from(text);
+    let n = 0;
+    while (n < c.length && used < r.x) used += cells(c[n++]);
+    return [c.slice(0, n).join(''), c[n] ?? ' ', c.slice(n + 1).join('')];
+  };
+  const mark = (i) => (i === 0 && r.above ? '↑ ' : i === r.rows.length - 1 && r.below ? '↓ ' : i === 0 ? '› ' : '  ');
+  return html`<${Box} ref=${ref} width=${width} flexDirection="column" borderStyle="single" borderColor="gray" borderLeft=${false} borderRight=${false} borderBottom=${false}>
+    ${r.rows.map((text, i) => {
+      const [before, under, after] = i === r.row && !real ? split(text) : [text, '', ''];
+      return html`<${Text} key=${i} wrap="truncate-end"><${Text} color="green">${mark(i)}</${Text}>${before}${under ? html`<${Text} inverse>${under}</${Text}>` : value ? '' : ' '}${after}${value ? null : html`<${Text} dimColor>  ${hint}</${Text}>`}</${Text}>`;
+    })}
   </${Box}>`;
 }
 
@@ -384,8 +405,8 @@ export function TermsOverlay({ text, width }) {
 
 export function FinalBanner({ final, width }) {
   return html`<${Box} width=${width} borderStyle="round" borderColor="green" paddingX=${1} flexDirection="column">
-    <${Text} bold color="green">Done</${Text}>
-    <${Text} wrap="truncate-end">${final.branch ? `Result branch: ${final.branch}` : `Folder: ${final.dir}`}${final.reportPath ? ` · Report: ${final.reportPath}` : ''}</${Text}>
+    <${Text} wrap="truncate-end"><${Text} bold color="green">Done</${Text}>${final.merged ? ` · it is in ${final.merged} · type the next request` : final.branch ? ' · /merge brings it into your branch · /diff shows it · type the next request' : ' · type the next request'}</${Text}>
+    <${Text} wrap="truncate-end">${final.branch ? `Result branch: ${final.branch}` : `Folder: ${final.dir}`}${final.reportPath ? ` · Report: ${final.reportPath.replace(/^.*?(\.gathercode[\\/])/, '$1')}` : ''}</${Text}>
   </${Box}>`;
 }
 
