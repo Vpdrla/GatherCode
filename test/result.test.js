@@ -68,7 +68,8 @@ for (const squash of [false, true]) {
       assert.match(r.text, /cl-t1\.md/);
       assert.equal(sh(root, 'rev-parse', 'HEAD'), head);
       assert.equal(sh(root, 'status', '--porcelain'), '', 'no half-done merge is left');
-      assert.equal(fs.readFileSync(path.join(root, 'cl-t1.md'), 'utf8'), 'my own version\n');
+      // git on Windows (core.autocrlf) writes CRLF when it puts a file back; to git that is no change
+      assert.equal(fs.readFileSync(path.join(root, 'cl-t1.md'), 'utf8').replace(/\r\n/g, '\n'), 'my own version\n');
     } finally {
       await engine.close();
     }
