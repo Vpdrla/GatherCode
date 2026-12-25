@@ -65,7 +65,7 @@ export class Member {
     if (this.account) this.accounts.release(this.account, this.name);
   }
 
-  async turn(prompt, { label = '', ephemeral = false, cwd = this.cwd, timeoutMs = this.timeoutMin * 60_000, env = {} } = {}) {
+  async turn(prompt, { label = '', ephemeral = false, cwd = this.cwd, timeoutMs = this.timeoutMin * 60_000, env = {}, reported = undefined } = {}) {
     if (this.current || this.status === 'running') return { ok: false, error: `${this.name} is busy`, text: '' };
     // usable accounts exist but other members hold them: wait, this is not exhaustion
     const now = Date.now();
@@ -117,6 +117,7 @@ export class Member {
         parser: this.tool.createParser(),
         onEvent: (e) => this.#emit({ ...e, account: acct.name }),
         timeoutMs,
+        reported, // has the member handed in what this turn was for? (see startTurn)
       });
       let r;
       try {
@@ -125,6 +126,7 @@ export class Member {
         boxed?.cleanup?.(); // the container outlives a killed docker client
       }
       this.current = null;
+      if (r.leftRunning) this.#emit({ type: 'background_stopped', tasks: r.leftRunning });
       last = r;
       this.usage.input += r.usage?.input ?? 0;
       this.usage.output += r.usage?.output ?? 0;

@@ -12,7 +12,7 @@ const HISTORY = 50_000; // events sent to a client that connects (the newest)
 const HELLO_MS = 5000;
 const REST = new Set(['done', 'error', 'stopped']);
 // engine actions a client may call; the ones that run for long are answered right away
-export const METHODS = new Set(['approve', 'answer', 'decidePermission', 'userMessage', 'stop', 'setLead', 'switchAccount', 'resumeMember', 'unpause', 'diff', 'attachStart', 'attachEnd', 'resume', 'reloadRoles', 'refreshTrust']);
+export const METHODS = new Set(['approve', 'answer', 'decidePermission', 'userMessage', 'stop', 'setLead', 'switchAccount', 'resumeMember', 'unpause', 'diff', 'attachStart', 'attachEnd', 'resume', 'reloadRoles', 'refreshTrust', 'applyTeam']);
 const FIRE_AND_FORGET = new Set(['approve']);
 
 export const serveFile = (dir) => path.join(dir, 'serve.json');

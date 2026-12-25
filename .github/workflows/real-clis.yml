@@ -1,0 +1,45 @@
+# The real CLIs, run the way GatherCode runs them, against local stand-ins for their model APIs (no
+# account, no secrets). Weekly, because the CLIs change their flags and output between our releases.
+name: Real CLIs
+
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/tools/**'
+      - 'src/runner.js'
+      - 'src/probe.js'
+      - 'test/real/**'
+      - '.github/workflows/real-clis.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-clis-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Latest CLIs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install the CLIs
+        run: |
+          mkdir -p "$RUNNER_TEMP/clis" && cd "$RUNNER_TEMP/clis" && npm init -y > /dev/null
+          npm install --no-audit --no-fund @anthropic-ai/claude-code @openai/codex opencode-ai @google/gemini-cli @qwen-code/qwen-code @github/copilot
+          curl -fsSL https://antigravity.google/cli/install.sh -o install-agy.sh
+          bash install-agy.sh --dir "$RUNNER_TEMP/clis/agy"
+      - name: Run them
+        env:
+          GC_REAL_REQUIRE: claude,codex,opencode,gemini,qwen,copilot,agy
+        run: GC_REAL_CLIS="$RUNNER_TEMP/clis/node_modules/.bin:$RUNNER_TEMP/clis/agy" npm run test:real

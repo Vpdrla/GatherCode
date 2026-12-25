@@ -37,7 +37,8 @@
   "scripts": {
     "start": "node bin/gathercode.js",
     "demo": "node bin/gathercode.js --mock",
-    "test": "node --test --test-concurrency=1 --test-timeout=120000 \"test/*.test.js\""
+    "test": "node --test --test-concurrency=1 --test-timeout=120000 \"test/*.test.js\"",
+    "test:real": "node --test --test-timeout=180000 test/real/real-clis.test.js"
   },
   "engines": {
     "node": ">=22"

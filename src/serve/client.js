@@ -75,6 +75,9 @@ class RemoteEngine {
   resumeMember(name) {
     return this.call('resumeMember', [name]);
   }
+  applyTeam(team) {
+    return this.call('applyTeam', [team]);
+  }
   reloadRoles() {
     return this.call('reloadRoles', []);
   }

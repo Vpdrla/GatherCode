@@ -91,6 +91,16 @@ test('codex args new vs resume and permissions', () => {
   assert.ok(!res.includes('-s'));
 });
 
+test('codex auto: automatic review or the sandbox flag, never both (codex refuses the pair)', () => {
+  const t = getTool('codex');
+  const auto = (flags) => t.buildArgs({ permission: 'auto', argOpts: {} }, new Set(flags));
+  const now = auto(['--sandbox', '--approve-for-me']);
+  assert.ok(now.includes('--approve-for-me'));
+  assert.ok(!now.includes('-s'), '--approve-for-me already uses the workspace-write sandbox');
+  assert.deepEqual(auto(['--sandbox']).slice(-3), ['-s', 'workspace-write', '-'], 'an older codex');
+  assert.ok(!t.buildArgs({ permission: 'auto', argOpts: {} }, null).includes('--approve-for-me'), 'flags unknown: the one every version has');
+});
+
 test('opencode args session + yolo', () => {
   const a = getTool('opencode').buildArgs({ sessionId: 'ses_1', model: 'openrouter/x', effort: 'high', permission: 'yolo', argOpts: {} }, null);
   assert.deepEqual(a.slice(0, 3), ['run', '--format', 'json']);
@@ -140,6 +150,7 @@ test('prepare writes claude member files and returns paths', async () => {
   const o = await getTool('claude').prepare(c);
   const mcp = JSON.parse(fs.readFileSync(o.mcpConfigPath, 'utf8'));
   assert.deepEqual(mcp.mcpServers.gathercode.env, bridge.env);
+  assert.equal(mcp.mcpServers.gathercode.alwaysLoad, true, 'not behind Claude Code\'s tool search');
   assert.equal(fs.readFileSync(o.systemPromptPath, 'utf8'), 'RULES TEXT');
   assert.ok(JSON.parse(fs.readFileSync(o.agentsPath, 'utf8')).tester);
   assert.match(fs.readFileSync(o.settingsPath, 'utf8'), /PostToolUse/);
@@ -165,6 +176,13 @@ test('prepare writes codex profile toml with bridge env', async () => {
   assert.match(toml, /\[mcp_servers\.gathercode\]\ncommand = "\/usr\/bin\/node"\nargs = \["\/gc\/bridge\.js"\]/);
   assert.match(toml, /\[mcp_servers\.gathercode\.env\]\nGC_URL = "http:\/\/127\.0\.0\.1:1"/);
   assert.match(toml, /GC_MEMBER = "m1"/);
+});
+
+test('codex may call the team\'s MCP servers: nobody can approve a call in codex exec', async () => {
+  const c = ctx({ mcpServers: { github: { command: 'gh-mcp' } } });
+  await getTool('codex').prepare(c);
+  const toml = fs.readFileSync(path.join(c.accountDir, 'gathercode-m1.config.toml'), 'utf8');
+  for (const name of ['gathercode', 'github']) assert.match(toml, new RegExp(`\\[mcp_servers\\.${name}\\]\\n(?:[^\\[\\n]*(?:\\[.*\\])?\\n)*?default_tools_approval_mode = "approve"`), name);
 });
 
 test('members sharing one codex account each get their own profile', async () => {
@@ -269,6 +287,46 @@ setTimeout(() => { out(${JSON.stringify(text('finished'))}); out(${JSON.stringif
   const r = await runTurn({ command: process.execPath, args: ['-e', script], stdin: '', cwd: tmpDir(), env: process.env, parser: getTool('opencode').createParser(), resultGraceMs: 250 });
   assert.equal(r.ok, true);
   assert.match(r.text, /finished/);
+});
+
+// Claude Code (2.1) with a command in the background: it gives a result, stays, and answers again when
+// the command ends. background_tasks_changed lists what still runs.
+const bg = (...tasks) => JSON.stringify({ type: 'system', subtype: 'background_tasks_changed', tasks: tasks.map((d, i) => ({ task_id: `b${i}`, task_type: 'local_bash', description: d })) });
+const res = (text) => JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 's1', usage: { input_tokens: 5, output_tokens: 2 } });
+const turnOf = (steps, opts = {}) => {
+  const script = `const out = (s) => console.log(s); ${steps.map(([ms, line]) => `setTimeout(() => out(${JSON.stringify(line)}), ${ms});`).join('\n')}\nsetInterval(() => {}, 1000);`;
+  return runTurn({ command: process.execPath, args: ['-e', script], stdin: '', cwd: tmpDir(), env: process.env, parser: getTool('claude').createParser(), resultGraceMs: 250, ...opts });
+};
+
+test('a turn waits for a command it left in the background, and ends with the answer that follows', async () => {
+  const seen = [];
+  const r = await turnOf([[0, bg('npm test')], [20, res('Tests are running.')], [900, bg()], [950, res('All 40 tests pass.')]], { onEvent: (e) => e.type === 'background' && seen.push(e.tasks) });
+  assert.equal(r.text, 'All 40 tests pass.', 'not cut at the first answer');
+  assert.deepEqual([r.usage.input, r.usage.output], [10, 4], 'each answer reports its own tokens');
+  assert.deepEqual(seen, [['npm test'], []]);
+  assert.deepEqual(r.leftRunning ?? [], []);
+});
+
+test('after the background command ends, the CLI may think or run something for a while before it answers', async () => {
+  const say = (block) => JSON.stringify({ type: 'assistant', message: { content: [block] } });
+  // silences longer than resultGraceMs (250) before the first word, and while a tool runs
+  const r = await turnOf([[0, bg('npm test')], [20, res('Tests are running.')], [100, bg()], [800, say({ type: 'tool_use', id: 't', name: 'Bash', input: { command: 'npm run build' } })], [1500, res('Tests and build pass.')]], { reported: () => true });
+  assert.equal(r.text, 'Tests and build pass.');
+});
+
+test('once the member has reported its work, a server it left running does not hold the turn', async () => {
+  const t0 = Date.now();
+  const r = await turnOf([[0, bg('python3 -m http.server')], [20, res('The page is done.')]], { reported: () => true, backgroundGraceMs: 60_000 });
+  assert.ok(Date.now() - t0 < 5000);
+  assert.equal(r.ok, true);
+  assert.equal(r.text, 'The page is done.');
+  assert.deepEqual(r.leftRunning, ['python3 -m http.server'], 'and says what was stopped');
+});
+
+test('a background command that never ends holds a turn only so long', async () => {
+  const r = await turnOf([[0, bg('npm run watch')], [20, res('Watching.')]], { backgroundGraceMs: 500 });
+  assert.equal(r.text, 'Watching.');
+  assert.deepEqual(r.leftRunning, ['npm run watch']);
 });
 
 test('in a project you have not trusted, each CLI leaves out the project\'s own servers, hooks and plugins', async () => {

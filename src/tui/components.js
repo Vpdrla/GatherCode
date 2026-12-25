@@ -260,6 +260,7 @@ export function ChatPane({ chat, height, width, colors, scroll = 0 }) {
 // for how long, and who has shown nothing for a while (a member can be busy, or stuck).
 export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const QUIET_MS = 120_000;
+const clipTo = (s, w) => fitCells(String(s ?? '').replace(/\s+/g, ' '), w);
 export function elapsed(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
   if (s < 60) return `${s}s`;
@@ -277,8 +278,8 @@ export function activityLine(state, now, frame, width) {
   }
   const colors = state.colors ?? {};
   const spin = { text: SPINNER[frame % SPINNER.length], color: 'cyan' };
-  const doing = (m) => (m.currentLabel === 'work' && m.currentTasks?.length ? `working on ${m.currentTasks.join(',')}` : labelText(m.currentLabel) || 'working');
-  const quiet = (m) => (m.lastOutputAt && now - m.lastOutputAt >= QUIET_MS ? now - m.lastOutputAt : 0);
+  const doing = (m) => (m.waiting ? `waiting for ${clipTo(m.background[0], 40)}` : m.currentLabel === 'work' && m.currentTasks?.length ? `working on ${m.currentTasks.join(',')}` : labelText(m.currentLabel) || 'working');
+  const quiet = (m) => (!m.waiting && m.lastOutputAt && now - m.lastOutputAt >= QUIET_MS ? now - m.lastOutputAt : 0);
   // fullest form that fits: what each one is doing, then only names and times, then a count
   const forms = [
     (m) => [{ text: m.name, color: colors[m.name], bold: true }, { text: ` ${doing(m)} ${elapsed(now - (m.turnStartedAt ?? now))}` }, ...(quiet(m) ? [{ text: `, no output for ${elapsed(quiet(m))}`, color: 'yellow' }] : [])],

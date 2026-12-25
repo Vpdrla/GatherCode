@@ -6,10 +6,17 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
-- A member could look busy forever after finishing its work: when it started something in the background (a
-  local web server to check a page, say), that process kept the CLI's output open, so GatherCode never saw the
-  turn end and the team stopped answering. A turn now ends shortly after the CLI exits, or after it has given its
-  result and gone quiet, and what it left running is stopped.
+- Codex members failed every turn with the default permission: `--sandbox` and `--approve-for-me` cannot be used
+  together in current Codex versions. And Codex cancelled every call to GatherCode's tools, because nobody can
+  approve one in `codex exec`; they and the MCP servers you configured are now approved in the member's profile.
+- A member could look busy forever after finishing its work: Claude Code does not exit while something it started
+  in the background still runs (a local web server to check a page, say), so the team stopped answering. Once a
+  member has handed in its work, a server it left running no longer holds its turn, and is stopped. If the work is
+  not handed in yet, the turn waits for the background command (tests, a build) and the answer that follows, and
+  the bottom line says so (`claude-a waiting for npm test`).
+- Role and team changes made in a UI attached to a background run (`serve` / `attach`) did not reach the team.
+  They do now, and every UI attached to that run shows them.
+- GatherCode's tools are in Claude Code members' tool list from the start, instead of behind its tool search.
 - A message you sent showed twice in the team chat.
 - Antigravity members still failed every turn ("exit code 0") and showed nothing in their pane: agy 1.6 puts each
   event's fields under the event's name, which GatherCode did not read. agy also refused every command and every MCP

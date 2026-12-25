@@ -173,7 +173,7 @@ gathercode team         # shows the team and checks it
 | `model`, `effort` | Model and reasoning effort passed to the tool (empty: the tool's default) |
 | `roles` | One or more roles, e.g. `["design", "review"]`, including [your own](#roles). With `"auto"`, the auto members split whatever work is left |
 | `accounts` | Accounts of the same tool, used in order. When one runs out, the next one takes over |
-| `permission` | `auto` (default): edits are allowed and the tool judges risky actions. Claude Code uses its own auto mode when the CLI and the account support it, and otherwise allows edits plus a fixed list of tools. `ask` (Claude Code only): you confirm every request in the GatherCode UI. `yolo`: everything is allowed |
+| `permission` | `auto` (default): edits are allowed and the tool judges risky actions. Claude Code uses its own auto mode when the CLI and the account support it, and otherwise allows edits plus a fixed list of tools. Codex uses its automatic review in the workspace sandbox. `ask` (Claude Code only): you confirm every request in the GatherCode UI. `yolo`: everything is allowed |
 | `lead` | A member name, or `auto`. With `auto`, the first member leads, except with `planning: "full"`, where the members vote (a tie goes to whoever is listed first) |
 | `planning` | `auto` (default): the lead drafts right away and the teammates talk the plan over with it · `quick`: no review (also `--quick`) · `full`: every member also weighs in on the request first and votes a lead (also `--full`) |
 | `approvePlan` | Ask for your approval of the agreed plan before running it |
@@ -580,6 +580,7 @@ this notice the first time you run it, and the team only starts once you accept 
 ```bash
 npm test          # covers every tool's output format, account switching, lead election, planning,
                   # proposals, stall detection, doctor, the setup wizard and the UI, using fake CLIs
+npm run test:real # the CLIs you have installed, run for real against local stand-ins for their model APIs
 npm run demo      # = gathercode --mock
 ```
 

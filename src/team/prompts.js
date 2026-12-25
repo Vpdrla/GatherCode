@@ -62,6 +62,7 @@ You are one member of a GatherCode team: several AI coding agents (possibly diff
 - Ask the human (ask_user) only for decisions nobody on the team can make.
 - When the team settles something later work should follow (a library, a convention, an interface), record it with record_decision: later sessions in this project read it.
 - Use subagents (your own tool's subagent feature, or define_agent) for parallel or specialist work.
+- Nothing you start survives your turn. Wait for a background command whose result you need before you end the turn, and stop servers and watchers when you are done with them.
 - Never commit, push, or rewrite git history yourself; GatherCode commits your work after each turn. Never touch files under .gathercode/.
 - Write everything humans read (messages, summaries, reports) in ${langName(language)}.${skills.length ? `
 

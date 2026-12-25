@@ -51,10 +51,18 @@ function teamOp(ctx, mutate, okText) {
   next.members = next.members.map(normalizeMember);
   ctx.team = next;
   ctx.saveTeam?.(next);
-  const later = ctx.engine?.applyTeam?.(next) ?? [];
-  const running = ctx.engine && ['running', 'kickoff', 'planning', 'awaiting_approval', 'paused'].includes(ctx.engine.state?.phase);
-  const when = !running ? '' : later.length ? `\n(${later.join(', ')}: from the next run. Other changes apply from each member's next turn.)` : "\n(Applies from each member's next turn.)";
-  return { notice: `${okText}${v.warnings.length ? `\n${v.warnings.join('\n')}` : ''}${when}`, team: next };
+  const text = `${okText}${v.warnings.length ? `\n${v.warnings.join('\n')}` : ''}`;
+  const running = ctx.engine && !['idle', 'error', 'stopped'].includes(ctx.engine.state?.phase);
+  const when = (later) => (!running ? '' : later?.length ? `(${later.join(', ')}: from the next run. Other changes apply from each member's next turn.)` : "(Applies from each member's next turn.)");
+  let r;
+  try {
+    r = ctx.engine?.applyTeam?.(next) ?? [];
+  } catch (e) {
+    return { notice: `${text}\nSaved, but the running team did not take it: ${e.message}`, team: next };
+  }
+  // attached to a background run: the team is in another process, so say it once that one has answered
+  if (typeof r.then === 'function') return { later: r.then((l) => [text, when(l)].filter(Boolean).join('\n'), (e) => `${text}\nSaved, but the running team did not take it: ${e.message}`), team: next };
+  return { notice: [text, when(r)].filter(Boolean).join('\n'), team: next };
 }
 
 function team(cmd, ctx) {

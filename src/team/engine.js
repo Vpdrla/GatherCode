@@ -34,6 +34,7 @@ const MAX_TURN_FAILURES = 2;
 const MAX_REVIEW_ROUNDS = 3; // changes asked this often → the task is blocked for the lead or you to settle
 const MAX_NO_VERDICT = 2; // review turns without a verdict before the task counts as done anyway
 const hhmm = (t) => (t ? new Date(t).toTimeString().slice(0, 5) : '?');
+const hasJson = (text) => !!extractJson(text); // the answer a planning turn is for has been given
 
 export class TeamEngine {
   constructor({ id, task, team, accounts, hub, root, tools = {}, capabilities = null, extraEnv = {}, home = null, language = 'English', timeoutMin = 30, mcpServers = {}, skills = {}, personalSetup = true, userHome = null, gh = null, unattended = false, compare = false, sandbox = null }) {
@@ -141,6 +142,9 @@ export class TeamEngine {
   // During a run, roles, model, effort, permission and accounts apply from each member's next turn;
   // added, removed or re-tooled members wait for the next run. → the names that wait
   applyTeam(next) {
+    this.accounts.refresh?.();
+    const v = validateTeam(next, { accounts: this.accounts });
+    if (!v.ok) throw new Error(v.errors.join(' '));
     this.rawTeam = next;
     if (!this.team) return [];
     const live = new Map((next.members ?? []).map((s) => [s.name, s]));
@@ -158,6 +162,8 @@ export class TeamEngine {
       const m = this.members.get(s.name);
       if (m) m.spec = s;
     }
+    this.#emit({ type: 'team_changed', members: this.team.members.map(({ name, tool, roles, model, accounts }) => ({ name, tool, roles, model, accounts })) }); // every UI on this run
+    this.#saveSoon();
     return later;
   }
 
@@ -375,7 +381,7 @@ export class TeamEngine {
     await Promise.all(
       team.map(async (name) => {
         const m = this.members.get(name);
-        const r = await this.runTurn(m, P.kickoffPrompt({ task: this.task, me: m.spec, team, specs: this.#specsOf(team), language: this.language, wsMode: this.ws.mode, userNotes: this.userNotes, roles: this.roles }), { label: 'kickoff' });
+        const r = await this.runTurn(m, P.kickoffPrompt({ task: this.task, me: m.spec, team, specs: this.#specsOf(team), language: this.language, wsMode: this.ws.mode, userNotes: this.userNotes, roles: this.roles }), { label: 'kickoff', reported: hasJson });
         if (r.stopped) return;
         if (!r.ok) {
           if (r.limited) this.#warn(`${name}: every account is out of usage; skipped the kickoff.`);
@@ -515,7 +521,7 @@ export class TeamEngine {
       const lead = this.state.lead;
       const m = this.members.get(lead);
       const remind = parseFailures ? '\n\nIMPORTANT: your last answer had no readable plan JSON. End with the ```json block exactly as specified.' : '';
-      const r = await this.runTurn(m, makePrompt(lead) + remind, { label });
+      const r = await this.runTurn(m, makePrompt(lead) + remind, { label, reported: hasJson });
       if (r.stopped) throw new Error('stopped');
       if (!r.ok) {
         if (!r.limited) this.#markFailed(lead, r.error || `${label} failed`);
@@ -542,7 +548,7 @@ export class TeamEngine {
     const r = await this.runTurn(
       m,
       P.planReviewPrompt({ task: this.task, me: m.spec, team, lead: this.state.lead, planText: planToText(plan), planJson: JSON.stringify({ stages: plan.stages, tasks: plan.tasks }, null, 2), round, language: this.language, roles: this.roles, earlier }),
-      { label: 'plan_review' },
+      { label: 'plan_review', reported: hasJson },
     );
     if (!r.ok) {
       if (!r.stopped) this.#warn(`${name}'s plan review failed; counting it as an abstention this round.`);
@@ -780,7 +786,18 @@ export class TeamEngine {
       const exhausted = this.specs().filter((s) => this.members.get(s.name)?.status === 'exhausted').map((s) => `${s.name} resumes ${hhmm(this.members.get(s.name).exhaustedUntil())}`);
       prompt = P.leadPrompt({ me: m.spec, team, task: this.task, board: this.board, proposals: job.proposals, orphans: job.orphans, finishCheck: job.finishCheck, stall: job.stall, exhausted, language: this.language });
     }
-    const r = await this.runTurn(m, prompt, { label });
+    // when is this turn's job handed in? Then a server the member left running does not hold the turn.
+    const status = (id) => this.board.getTask(id)?.status;
+    const reported = comparing
+      ? hasJson
+      : job.kind === 'work'
+        ? () => job.tasks.every((id) => !['pending', 'in_progress'].includes(status(id)))
+        : job.kind === 'review'
+          ? () => job.tasks.every((id) => status(id) !== 'review')
+          : job.kind === 'lead'
+            ? (t) => !job.finishCheck || hasJson(t)
+            : undefined;
+    const r = await this.runTurn(m, prompt, { label, reported });
     const left = this.ws.mode === 'git' && this.openMerges.has(name) ? filesWithMarkers(this.ws.dirs[name], this.openMerges.get(name)) : [];
     if (left.length) this.#markersLeft(name, job, left);
     else if (this.ws.mode === 'git') {
@@ -1243,7 +1260,7 @@ export class TeamEngine {
       if (!lead) break;
       if (lead !== this.state.lead) this.#setLead(lead, null, 'exhausted');
       const m = this.members.get(lead);
-      const r = await this.runTurn(m, P.summaryPrompt({ me: m.spec, team: this.usableNames(), task: this.task, board: this.board, branch, dir, mode: this.ws.mode, conflicts, language: this.language }), { label: 'summary' });
+      const r = await this.runTurn(m, P.summaryPrompt({ me: m.spec, team: this.usableNames(), task: this.task, board: this.board, branch, dir, mode: this.ws.mode, conflicts, language: this.language }), { label: 'summary', reported: (t) => !!t.trim() });
       if (r.ok && r.text.trim()) return r.text.trim() + '\n';
       if (r.stopped) break;
     }
