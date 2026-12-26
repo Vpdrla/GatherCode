@@ -23,6 +23,9 @@ described at the top of that file).
 3. Start with a test: reproduce the bug or describe the new behavior in `test/`, check that it fails, then make it
    pass. Tests use `node:test`, and UI tests use `ink-testing-library`.
 4. Run `npm test`. CI runs it on Linux, macOS and Windows with Node 22 and 24.
+   If you changed how a CLI is started or read (`src/tools/`, `src/runner.js`), also run `npm run test:real`: it runs
+   the real CLIs you have installed against local stand-ins for their model APIs, so it needs no account. CI does
+   this with the latest version of each CLI, on such changes and once a week.
 5. If users will notice the change, update `README.md` and add an entry under "Unreleased" in `CHANGELOG.md`.
 
 ## Guidelines
@@ -46,7 +49,8 @@ Each tool adapter lives in `src/tools/<id>.js` and is registered in `src/tools/i
 - which flags it can't work without (`requiredFlags`)
 - how to install it (`install`)
 
-Also add a matching `--vendor` mode to the fake CLI, and parser tests in `test/parse.test.js`.
+Also add a matching `--vendor` mode to the fake CLI, and parser tests in `test/parse.test.js`, and
+an entry in `test/real/real-clis.test.js`: a fake CLI only shows that GatherCode does what we believe the tool wants.
 
 ## Code of conduct
 

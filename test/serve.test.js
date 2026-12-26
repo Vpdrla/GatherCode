@@ -147,3 +147,35 @@ test('the terminal UI works on an attached session: Enter approves the plan in t
     await engine.close();
   }
 });
+
+test('/role give and /team set on an attached session change the team that is running, for every UI', async () => {
+  const { runCommand, parseInput } = await import('../src/tui/commands.js');
+  const { AccountStore } = await import('../src/accounts.js');
+  const { engine, server, home, root } = await served({ team: { planning: 'quick' } });
+  const started = engine.start();
+  const a = await connectSession(readServeInfo(server.dir));
+  const b = await connectSession(readServeInfo(server.dir));
+  try {
+    await waitFor(() => engine.state.phase === 'awaiting_approval');
+    const other = createStore(b.hub, { engine: b.engine });
+    // the attached UI is another process: its own view of the accounts, one added there just now
+    const accounts = new AccountStore({ home });
+    accounts.add('codex', 'spare');
+    const ctx = { engine: a.engine, accounts, team: structuredClone(a.engine.team), root, saveTeam: () => {} };
+    const said = await runCommand(parseInput('/role give cx security'), ctx).later;
+    assert.match(said, /cx: roles security[\s\S]*next turn/);
+    assert.deepEqual(engine.members.get('cx').spec.roles, ['security']);
+    await runCommand(parseInput('/team set cx accounts=C,spare'), ctx).later;
+    assert.deepEqual(engine.members.get('cx').spec.accounts, ['C', 'spare']);
+    await waitFor(() => String(other.getState().members.cx.roles) === 'security');
+    // a team that cannot run is refused, and the UI says so
+    await assert.rejects(a.engine.applyTeam({ members: [{ name: 'x', tool: 'claude', accounts: ['no-such'] }] }), /unregistered/);
+    assert.deepEqual(engine.members.get('cx').spec.roles, ['security']);
+  } finally {
+    a.close();
+    b.close();
+    await engine.close();
+    await started;
+    await server.close();
+  }
+});

@@ -23,6 +23,11 @@ export function createClaudeParser() {
         if (obj.subtype === 'init') {
           return [{ type: 'init', sessionId: obj.session_id ?? null, model: obj.model ?? '', tools: obj.tools ?? [] }];
         }
+        // commands and subagents running in the background: Claude Code stays after its result while there
+        // are any, and answers again when one ends
+        if (obj.subtype === 'background_tasks_changed') {
+          return [{ type: 'background', tasks: (obj.tasks ?? []).map((t) => clip(t?.description || t?.task_type || 'a background command', 120)) }];
+        }
         return [];
 
       case 'assistant': {

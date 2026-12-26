@@ -1,13 +1,14 @@
 // The GatherCode screen: header, team bar, focused member | board, team chat, input + overlays.
 import fs from 'node:fs';
 import { useState, useSyncExternalStore, useRef, useEffect } from 'react';
-import { Box, useInput, useStdin, useWindowSize, render } from 'ink';
-import { html, Header, TeamBar, MemberPane, BoardPane, ChatPane, InputLine, ActivityLine, SuggestBox, teamLayout, chatHistory, PermissionOverlay, ApprovalOverlay, QuestionOverlay, TermsOverlay, InfoPane, FinalBanner, TeamView } from './components.js';
+import { Box, useInput, usePaste, useStdin, useWindowSize, render } from 'ink';
+import { html, Header, TeamBar, MemberPane, BoardPane, ChatPane, InputLine, ActivityLine, SuggestBox, teamLayout, chatHistory, INPUT_ROWS, PermissionOverlay, ApprovalOverlay, QuestionOverlay, TermsOverlay, InfoPane, FinalBanner, TeamView } from './components.js';
 import { suggest } from './complete.js';
+import { usageText } from './usage.js';
 import { loadRoles } from '../roles.js';
 import { TOOLS } from '../tools/index.js';
 import { parseInput, runCommand } from './commands.js';
-import { applyKey } from './input.js';
+import { applyKey, insert, length, moveLine, inputRows } from './input.js';
 import { paneOrder } from './colors.js';
 
 // Mouse reports (SGR mode): ESC [ < button ; x ; y, then M (press) or m (release). Ink drops them before
@@ -16,6 +17,7 @@ const MOUSE = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
 const inside = (r, x, y) => r && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 
 const HINT = 'Message the lead · @name one member · / commands · Tab next member · Ctrl+G zoom';
+const DONE_HINT = 'What next? The same team goes on from this result · @name asks one member · /merge · /diff';
 const suggestRoom = (height) => (height >= 34 ? 8 : height >= 24 ? 6 : 4); // suggestion rows shown at once
 
 export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride, height: hOverride }) {
@@ -27,9 +29,14 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
   const inputRef = useRef('');
   const history = useRef({ list: [], i: -1 });
   const layout = useRef(null); // where the main area, the chat and each pane are (set on every render)
-  const set = (v) => {
+  const cursorRef = useRef(0);
+  const [, setCursor] = useState(0);
+  // cursor: where in v (the end when left out)
+  const set = (v, cursor = length(v)) => {
     if (v !== inputRef.current) setSel(0);
     inputRef.current = v;
+    cursorRef.current = cursor;
+    setCursor(cursor);
     setInput(v);
   };
   const notice = (text, level = 'info') => store.dispatch({ type: 'ui/notice', text, level });
@@ -85,6 +92,7 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
         const room = Math.max(1, (layout.current?.main.h ?? 10) - 3);
         return store.dispatch({ type: 'ui/info', text, top: Math.max(0, text.split('\n').length - room + 1) });
       }
+      if (a.type === 'usage') return store.dispatch({ type: 'ui/info', text: usageText(store.getState(), cmdCtx.accounts?.list?.() ?? []) });
       if (a.type === 'view') store.dispatch({ type: 'ui/view', view: a.view });
       else if (a.type === 'quit') actions.quit?.();
       else if (a.type === 'attach') actions.attach?.(a.name);
@@ -173,6 +181,9 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
     if (key.pageDown) return store.dispatch({ type: 'ui/scroll', delta: -10 });
     if (key.end && !inputRef.current) return store.dispatch({ type: 'ui/scrollEnd' });
     if (key.upArrow || key.downArrow) {
+      // in a text of several lines the arrows move in it; past its first or last line they leave it
+      const m = moveLine(inputRef.current, cursorRef.current, key.upArrow ? -1 : 1);
+      if (m) return set(m.value, m.cursor);
       const h = history.current;
       if (!h.list.length) return;
       const i = key.upArrow ? (h.i < 0 ? h.list.length - 1 : Math.max(0, h.i - 1)) : h.i < 0 ? -1 : h.i + 1;
@@ -182,12 +193,26 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
     if (!inputRef.current && /^[1-9]$/.test(ch) && !st.overlays.approval && !st.overlays.question && st.order[Number(ch) - 1] && key.meta) {
       return store.dispatch({ type: 'ui/focus', name: st.order[Number(ch) - 1] });
     }
-    const r = applyKey(inputRef.current, ch, key);
+    // over a slow connection the last characters and Enter can arrive together
+    if (/^[^\r\n]+\r$/.test(ch)) {
+      const { value } = insert(inputRef.current, cursorRef.current, ch.slice(0, -1));
+      set('');
+      return submit(value);
+    }
+    const r = applyKey(inputRef.current, ch, key, cursorRef.current);
     if (r.submit !== undefined) {
       set('');
       return submit(r.submit);
     }
-    if (r.value !== inputRef.current) set(r.value);
+    if (r.value !== inputRef.current || r.cursor !== cursorRef.current) set(r.value, r.cursor);
+  });
+
+  // pasted text comes in one piece, line breaks included, so it is never sent halfway
+  usePaste((text) => {
+    const ovs = store.getState().overlays;
+    if (ovs.permission || ovs.terms) return;
+    const r = insert(inputRef.current, cursorRef.current, text);
+    set(r.value, r.cursor);
   });
 
   // after useInput, so Ink is already reading the stream (a data listener then only sees what Ink reads)
@@ -230,7 +255,8 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
   const chatH = Math.max(2, (height >= 44 ? 10 : height >= 34 ? 8 : height >= 26 ? 6 : narrow ? 3 : 4) - suggestH);
   const overlayH = overlay ? (ov.terms && !ov.permission ? 9 : ov.approval && !ov.permission && !ov.question ? Math.min(Math.floor(height / 2), (ov.approval.plan?.tasks?.length ?? 0) + 4 + (ov.approval.gate ? 1 : 0) + (ov.approval.pr ? 1 : 0)) : 5) : 0;
   const finalH = state.final ? 4 : 0;
-  const mainH = Math.max(5, height - 2 - barH - chatH - 2 - 1 - overlayH - finalH - suggestH); // header, slack, input, activity line
+  const inputH = 1 + inputRows(input, cursorRef.current, width - 2, INPUT_ROWS).rows.length; // its top line, and a row per line typed
+  const mainH = Math.max(5, height - 2 - barH - chatH - inputH - 1 - overlayH - finalH - suggestH); // header, slack, input, activity line
   const focus = state.members[state.focus];
 
   const colors = state.colors ?? {};
@@ -268,7 +294,7 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
   }
   layout.current = { main: { x: 0, y: mainTop, w: width, h: mainH }, chat: { x: 0, y: mainTop + mainH + finalH, w: width, h: chatH }, panes };
 
-  const hint = ov.approval ? 'Enter to approve · or type changes and press Enter' : ov.question ? 'Type your answer and press Enter' : state.phase === 'idle' && !state.task && actions.startTask ? 'Describe the task and press Enter' : HINT;
+  const hint = ov.approval ? 'Enter to approve · or type changes and press Enter' : ov.question ? 'Type your answer and press Enter' : state.phase === 'idle' && !state.task && actions.startTask ? 'Describe the task and press Enter' : state.phase === 'done' ? DONE_HINT : HINT;
   return html`<${Box} flexDirection="column" width=${width}>
     <${Header} state=${state} width=${width} />
     ${barH ? html`<${TeamBar} state=${state} width=${width} />` : null}
@@ -277,7 +303,7 @@ export function App({ store, engine, actions = {}, cmdCtx = {}, width: wOverride
     <${ChatPane} chat=${state.chat} colors=${colors} width=${width} height=${chatH} scroll=${state.chatScroll ?? 0} />
     ${overlay}
     <${SuggestBox} items=${offer} selected=${selected} more=${more} width=${width} />
-    <${InputLine} value=${input} hint=${hint} width=${width} />
+    <${InputLine} value=${input} cursor=${cursorRef.current} hint=${hint} width=${width} />
     <${ActivityLine} state=${state} width=${width} />
   </${Box}>`;
 }
@@ -301,8 +327,10 @@ export const MOUSE_OFF = '\x1b[?1000l\x1b[?1006l';
 
 export function renderApp({ store, engine, actions, cmdCtx, stdout = process.stdout, stdin, mouse = true, fullscreen = true }) {
   const tty = !!stdout.isTTY;
-  // interactive: the UI runs only on a terminal, so a CI variable set in your shell does not change how it draws
-  const ink = render(html`<${App} store=${store} engine=${engine} actions=${actions} cmdCtx=${cmdCtx} />`, { exitOnCtrlC: false, patchConsole: true, interactive: tty, alternateScreen: fullscreen && tty, stdout, ...(stdin ? { stdin } : {}) });
+  // interactive: the UI runs only on a terminal, so a CI variable set in your shell does not change how it draws.
+  // incrementalRendering: only the lines that changed are sent (the spinner would resend the whole screen
+  // eight times a second otherwise, which flickers and is slow over SSH)
+  const ink = render(html`<${App} store=${store} engine=${engine} actions=${actions} cmdCtx=${cmdCtx} />`, { exitOnCtrlC: false, patchConsole: true, interactive: tty, incrementalRendering: true, alternateScreen: fullscreen && tty, stdout, ...(stdin ? { stdin } : {}) });
   if (!(mouse && tty)) return ink;
   stdout.write(MOUSE_ON);
   // a crash or process.exit must not leave the terminal reporting the mouse

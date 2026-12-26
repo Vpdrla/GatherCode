@@ -12,7 +12,7 @@ export function git(args, cwd, { env } = {}) {
 
 // Use the user's identity when configured; otherwise commit as GatherCode so commits never fail.
 const identityCache = new Map();
-async function identity(cwd) {
+export async function identity(cwd) {
   if (!identityCache.has(cwd)) {
     const r = await git(['config', 'user.email'], cwd);
     identityCache.set(cwd, r.stdout.trim() ? [] : ['-c', 'user.name=GatherCode', '-c', 'user.email=gathercode@localhost']);

@@ -85,7 +85,7 @@ test('diff shows what a member or a task\'s owner changed', async () => {
     await engine.close();
   }
   assert.deepEqual(runCommand(parseInput('/diff t1', []), {}).action, { type: 'diff', target: 't1' });
-  assert.match(runCommand(parseInput('/diff', []), {}).notice, /Usage: \/diff/);
+  assert.deepEqual(runCommand(parseInput('/diff', []), {}).action, { type: 'diff', target: 'result' });
 });
 
 test('pr is checked in team.json', () => {

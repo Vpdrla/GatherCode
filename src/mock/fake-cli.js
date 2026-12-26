@@ -57,6 +57,12 @@ if (V === 'agy' && flag('--input-format') === 'stream-json' && (argv.includes('-
   process.exit(2);
 }
 
+// like the real codex (0.177): these two cannot be combined
+if (V === 'codex' && (argv.includes('-s') || argv.includes('--sandbox')) && argv.includes('--approve-for-me')) {
+  console.error("error: the argument '--sandbox <SANDBOX_MODE>' cannot be used with '--approve-for-me'");
+  process.exit(2);
+}
+
 const DELAY = Number(process.env.FAKE_DELAY || 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const list = (name) => (process.env[name] || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -78,6 +84,18 @@ function agyRefuses(server) {
     /* not JSON: nothing allowed */
   }
   return !allow.some((r) => r === 'mcp(*)' || r === `mcp(${server}/*)`);
+}
+// like the real codex: `codex exec` cancels an MCP call that is not approved in its config
+function codexRefuses(server) {
+  if (V !== 'codex' || argv.includes('--dangerously-bypass-approvals-and-sandbox')) return false;
+  let toml = '';
+  try {
+    toml = fs.readFileSync(path.join(process.env.CODEX_HOME ?? '', `${flag('-p')}.config.toml`), 'utf8');
+  } catch {
+    return true; // no profile: the server is not even configured
+  }
+  const at = toml.indexOf(`[mcp_servers.${server}]`);
+  return at < 0 || !/default_tools_approval_mode = "approve"/.test(toml.slice(at).split(/\n\[/)[0]);
 }
 
 function resumeId() {
@@ -215,6 +233,7 @@ async function bridge(tool, args) {
     agyDenied.push({ action: 'mcp', display_name: 'McpTool' });
     return null; // the real agy refuses the call: it never reaches GatherCode
   }
+  if (codexRefuses('gathercode')) return null;
   try {
     const r = await fetch(`${process.env.GC_URL}/bridge/call`, {
       method: 'POST',
@@ -431,6 +450,15 @@ async function main() {
       await E.text(final);
       said = true;
       break;
+    case 'direct': {
+      const asked = /The user now writes to you directly:\n<<<\n([\s\S]*?)\n>>>/.exec(prompt)?.[1] ?? '';
+      const change = /\b(change|add|fix|make)\b/i.test(asked);
+      if (change) fs.writeFileSync(path.join(process.cwd(), `direct-${me}.md`), `${asked}\n`);
+      final = change ? `Changed as you asked: ${asked}` : `You asked: ${asked}`;
+      await E.text(final);
+      said = true;
+      break;
+    }
     case 'summary':
       final = '## Final report\n- The team finished the work as planned.';
       await E.text(final);
