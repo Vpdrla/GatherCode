@@ -4,11 +4,13 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 GatherCode runs a team of AI coding agents (Claude Code, Antigravity, Codex, OpenCode, Gemini CLI, Qwen Code,
-Copilot CLI and Amp) on one task, from a single terminal, using the accounts you have. The agents talk to each other, agree on a plan, split up the work and
-run in parallel. If one account runs out of usage, that agent moves to the next account on its list and picks up
-the same conversation.
+Copilot CLI and Amp) on one task, from a single terminal, using the accounts you have. The agents talk to each
+other, agree on a plan, split up the work and run in parallel. If one account runs out of usage, that agent moves
+to the next account on its list and picks up the same conversation.
 
-![GatherCode team view](docs/images/tui.png)
+![Four members at work, each in its own pane: the task board on the right, the team chat below, and claude-a moving to its next account when the first one runs out](docs/images/tui.png)
+
+*The demo, `gathercode --mock`: no accounts and no tokens needed.*
 
 What you get:
 
@@ -235,6 +237,9 @@ A run usually goes like this, though the steps can overlap:
    the round before. This goes for up to three rounds, and you're shown any disagreement that's left. `--quick`
    skips the talk.
 3. Approval. Press Enter to approve, or type your changes and press Enter to send them to the lead.
+
+   ![The team talks the plan over: codex-1 objects, claude-a revises it, everyone agrees, and the plan waits for your approval](docs/images/plan.png)
+
 4. Doing the work. Each task goes to its owner as soon as its dependencies are done, and if it depends on a
    teammate's work, that branch is merged in first. Only members with new work, messages or review requests are
    woken up, and the lead is woken when proposals pile up. If work gets stuck, the lead is asked first, then you.
@@ -348,8 +353,8 @@ session, or `n` to deny.
 - If all of a member's accounts are out, the member waits ("out of usage, resumes HH:MM") and the lead decides
   whether to give its tasks to someone else. If the lead runs out, another member takes over as lead. If the whole
   team is out, GatherCode waits for the earliest reset and then continues by itself.
-- Several members can use one account at the same time, up to its `share` (3 for Claude Code, Codex and OpenCode,
-  1 for Antigravity). Change it with `gathercode account set <tool> <name> share=<n>`. Keep in mind that members on
+- Several members can use one account at the same time, up to its `share` (1 for Antigravity, 3 for the
+  others). Change it with `gathercode account set <tool> <name> share=<n>`. Keep in mind that members on
   the same account also share its usage limit.
 
 ## Resuming
@@ -476,9 +481,9 @@ skill you wrote for Claude Code. GatherCode looks for skills in:
 
 | Where | Folders |
 | --- | --- |
-| This project | `.gathercode/skills`, `.claude/skills`, `.agents/skills`, `.opencode/skills` |
+| This project | `.gathercode/skills`, `.claude/skills`, `.agents/skills`, `.opencode/skills`, `.gemini/skills`, `.qwen/skills`, `.github/skills` |
 | `skills.extraDirs` | any folders you list in `config.json` |
-| Your tools | `~/.claude/skills`, `~/.agents/skills` (Codex), `~/.gemini/config/skills` (Antigravity), `~/.config/opencode/skills` |
+| Your tools | `~/.claude/skills`, `~/.agents/skills` (Codex), `~/.gemini/config/skills` (Antigravity), `~/.gemini/skills`, `~/.config/opencode/skills`, `~/.qwen/skills`, `~/.copilot/skills`, `~/.config/amp/skills` |
 | Claude Code plugins | skills from the plugins you installed, unless you turned the plugin off |
 
 A skill is a folder containing a `SKILL.md` file. If two skills have the same name, the one that comes first in

@@ -430,7 +430,7 @@ export function gridColumns(n, width, height) {
   return pick;
 }
 
-// Every member in its own colored pane, ordered by tool (Claude, Antigravity, Codex, OpenCode).
+// Every member in its own colored pane, ordered by tool.
 // Where each member's pane goes in the team view: { visible, hidden, cols, paneH, widths, rects }, rects
 // as { name, x, y, w, h } from the view's top-left (also used to find the pane under the mouse).
 export function teamLayout(names, focus, width, height) {

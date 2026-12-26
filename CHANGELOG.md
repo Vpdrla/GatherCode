@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
 ### Added
 - After a run, type the next request: the same team goes on from its result (and what you committed since), with a
   report per round. Before, what you typed then was lost without a word. `@name` asks one member, who answers in the

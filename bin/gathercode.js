@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// gathercode — run a team of terminal AI agents (Claude Code, Antigravity, Codex, OpenCode) across many accounts.
+// gathercode — run a team of terminal AI agents (Claude Code, Codex and others: src/tools) across many accounts.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
