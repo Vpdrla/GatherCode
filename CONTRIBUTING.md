@@ -30,7 +30,8 @@ described at the top of that file).
 
 ## Guidelines
 
-- We keep runtime dependencies to a minimum (currently `ink`, `react` and `htm`). Please ask before adding one.
+- We keep runtime dependencies to a minimum (currently `ink`, `react`, `htm` and
+  `string-width`). Please ask before adding one.
 - There's no build step. Use plain ES modules and prefer Node built-ins.
 - User-facing text is in English. Keep messages short and tell the user what to do next.
 - Don't read, copy or upload the login files in account folders. Accounts are kept apart only through each tool's
@@ -51,6 +52,14 @@ Each tool adapter lives in `src/tools/<id>.js` and is registered in `src/tools/i
 
 Also add a matching `--vendor` mode to the fake CLI, and parser tests in `test/parse.test.js`, and
 an entry in `test/real/real-clis.test.js`: a fake CLI only shows that GatherCode does what we believe the tool wants.
+
+## Releasing (maintainers)
+
+1. In a pull request: `npm version <x.y.z> --no-git-tag-version`, and move what is under "Unreleased" in
+   `CHANGELOG.md` to a heading with that version and date.
+2. After it's merged and CI is green on `main`: `git checkout main && git pull`, then `npm pack --dry-run` to see
+   what will be published, and `npm publish`.
+3. Create a GitHub release with the tag `v<x.y.z>` on `main` and that version's changelog section as its notes.
 
 ## Code of conduct
 

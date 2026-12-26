@@ -1,7 +1,7 @@
 {
   "name": "gathercode",
-  "version": "0.1.0",
-  "description": "Run a team of AI coding CLIs (Claude Code, Antigravity, Codex, OpenCode) on one task, across many accounts, from one terminal UI",
+  "version": "0.2.0",
+  "description": "Run a team of AI coding CLIs (Claude Code, Codex, Antigravity, OpenCode, Gemini CLI, Qwen Code, Copilot CLI, Amp) on one task, across many accounts, from one terminal UI",
   "keywords": [
     "ai",
     "agents",
@@ -10,6 +10,10 @@
     "codex",
     "opencode",
     "antigravity",
+    "gemini-cli",
+    "qwen-code",
+    "copilot-cli",
+    "amp",
     "cli",
     "tui",
     "terminal",
